@@ -2,8 +2,8 @@ import BigInt
 import HsExtensions
 
 class Syncer {
-    // Mirrors EvmKit (Kit.onUpdate(lastBlockHeight:) → transactionSyncManager.sync()): a new block also triggers the
-    // transaction sync, so history updates while the app is foreground — not only on start/refresh.
+    /// Mirrors EvmKit (Kit.onUpdate(lastBlockHeight:) → transactionSyncManager.sync()): a new block also triggers the
+    /// transaction sync, so history updates while the app is foreground — not only on start/refresh.
     weak var transactionSyncer: TransactionSyncer?
 
     private var tasks = Set<AnyTask>()
@@ -125,8 +125,8 @@ extension Syncer: ISyncTimerDelegate {
         }.store(in: &tasks)
     }
 
-    // Fetch TRX + all TRC20 balances via history provider (single call).
-    // Also ensures watched tokens with zero balance are explicitly stored.
+    /// Fetch TRX + all TRC20 balances via history provider (single call).
+    /// Also ensures watched tokens with zero balance are explicitly stored.
     private func syncAccountViaHistory(address: String, historyProvider: IHistoryProvider) async throws {
         do {
             let response = try await historyProvider.fetchAccountInfo(address: address)
@@ -150,8 +150,8 @@ extension Syncer: ISyncTimerDelegate {
         set(state: .synced)
     }
 
-    // Fetch TRX balance via node API + TRC20 balances via balanceOf RPC calls.
-    // Covers both previously seen tokens and manually watched tokens.
+    /// Fetch TRX balance via node API + TRC20 balances via balanceOf RPC calls.
+    /// Covers both previously seen tokens and manually watched tokens.
     private func syncAccountViaRpc(address: String, rpcApiProvider: IRpcApiProvider, nodeApiProvider: INodeApiProvider) async throws {
         let account = try await nodeApiProvider.fetchAccount(address: address)
 

@@ -42,7 +42,7 @@ extension AccountInfoManager {
         accountActiveSubject.eraseToAnyPublisher()
     }
 
-    // Full sync via history provider: replaces all TRC20 balances at once
+    /// Full sync via history provider: replaces all TRC20 balances at once
     func handle(accountInfoResponse: AccountInfoResponse) {
         accountActive = true
         let trxBalance = BigUInt(accountInfoResponse.balance)
@@ -56,14 +56,14 @@ extension AccountInfoManager {
         }
     }
 
-    // RPC sync: updates TRX balance only, does not touch TRC20 balances
+    /// RPC sync: updates TRX balance only, does not touch TRC20 balances
     func handle(trxBalance: BigUInt) {
         accountActive = true
         storage.save(trxBalance: trxBalance)
         trxBalanceSubject.send(trxBalance)
     }
 
-    // RPC sync: updates a single TRC20 balance without clearing others
+    /// RPC sync: updates a single TRC20 balance without clearing others
     func handle(trc20Balance: BigUInt, contractAddress: Address) {
         storage.save(trc20Balance: trc20Balance, address: contractAddress.base58)
         trc20BalanceSubject.send((contractAddress, trc20Balance))
@@ -73,7 +73,7 @@ extension AccountInfoManager {
         watchedTokens.insert(contractAddress)
     }
 
-    // All addresses to sync balances for: previously seen (non-zero) + manually watched
+    /// All addresses to sync balances for: previously seen (non-zero) + manually watched
     func trc20AddressesToSync() -> [Address] {
         let known = Set(storage.allTrc20Addresses().compactMap { try? Address(address: $0) })
         return Array(known.union(watchedTokens))

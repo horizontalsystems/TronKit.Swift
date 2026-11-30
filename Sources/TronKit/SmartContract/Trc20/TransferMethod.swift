@@ -13,6 +13,11 @@ class TransferMethod: ContractMethod {
         super.init()
     }
 
-    override var methodSignature: String { TransferMethod.methodSignature }
-    override var arguments: [Any] { [to, value] }
+    override var methodSignature: String {
+        TransferMethod.methodSignature
+    }
+
+    override var arguments: [Any] {
+        [to, value]
+    }
 }

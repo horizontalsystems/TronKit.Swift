@@ -153,10 +153,10 @@ public extension Kit {
         )
     }
 
-    // Optimistically show an outgoing TRC20 transfer as pending in history, keyed by its on-chain `hash`, before the
-    // natural sync sees it (e.g. a transfer broadcast externally on behalf of this watched address). Decorates as outgoing via
-    // the fabricated TriggerSmartContract (owner = this address); confirms itself when the on-chain tx is synced under
-    // the same hash. Inject-once (guarded in TransactionManager) — never downgrades an existing row.
+    /// Optimistically show an outgoing TRC20 transfer as pending in history, keyed by its on-chain `hash`, before the
+    /// natural sync sees it (e.g. a transfer broadcast externally on behalf of this watched address). Decorates as outgoing via
+    /// the fabricated TriggerSmartContract (owner = this address); confirms itself when the on-chain tx is synced under
+    /// the same hash. Inject-once (guarded in TransactionManager) — never downgrades an existing row.
     func handlePendingTrc20Transfer(hash: Data, contractAddress: Address, toAddress: Address, amount: BigUInt, timestamp: Int) {
         let trigger = transferTrc20TriggerSmartContract(contractAddress: contractAddress, toAddress: toAddress, amount: amount)
         let value: [String: Any] = [
@@ -169,7 +169,7 @@ public extension Kit {
         transactionManager.handle(pendingHash: hash, timestamp: timestamp, contractsMap: contractsMap)
     }
 
-    // Flip a previously-injected pending row (see `handlePendingTrc20Transfer`) to failed. No-op if already confirmed.
+    /// Flip a previously-injected pending row (see `handlePendingTrc20Transfer`) to failed. No-op if already confirmed.
     func markPendingTransferFailed(hash: Data) {
         transactionManager.markFailed(hash: hash)
     }

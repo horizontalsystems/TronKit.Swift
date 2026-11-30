@@ -5,6 +5,11 @@ class BalanceOfMethod: ContractMethod {
         self.owner = owner
     }
 
-    override var methodSignature: String { "balanceOf(address)" }
-    override var arguments: [Any] { [owner] }
+    override var methodSignature: String {
+        "balanceOf(address)"
+    }
+
+    override var arguments: [Any] {
+        [owner]
+    }
 }

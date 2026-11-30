@@ -18,7 +18,7 @@ struct TransactionResponse: ImmutableMappable, ITransactionResponse {
     let energyUsageTotal: Int
     let rawData: RawData
 
-    public init(map: Map) throws {
+    init(map: Map) throws {
         ret = try map.value("ret")
         signature = try map.value("signature")
         txId = try map.value("txID", using: HexDataTransform())
@@ -53,7 +53,7 @@ struct TransactionResponse: ImmutableMappable, ITransactionResponse {
         let contractRet: String
         let fee: Int
 
-        public init(map: Map) throws {
+        init(map: Map) throws {
             contractRet = try map.value("contractRet")
             fee = try map.value("fee")
         }
@@ -72,7 +72,7 @@ struct TransactionResponse: ImmutableMappable, ITransactionResponse {
         let feeLimit: Int?
         let timestamp: Int
 
-        public init(map: Map) throws {
+        init(map: Map) throws {
             contract = map["contract"].currentValue
             refBlockBytes = try map.value("ref_block_bytes")
             refBlockHash = try map.value("ref_block_hash")

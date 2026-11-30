@@ -16,16 +16,14 @@ extension Trc20TransactionDecorator: ITransactionDecorator {
             return nil
         }
 
-        if let transferMethod = contractMethod as? TransferMethod {
-            if contract.ownerAddress == address {
-                return OutgoingEip20Decoration(
-                    contractAddress: contract.contractAddress,
-                    to: transferMethod.to,
-                    value: transferMethod.value,
-                    sentToSelf: transferMethod.to == address,
-                    tokenInfo: events.compactMap { $0 as? Trc20TransferEvent }.first { $0.contractAddress == contract.contractAddress }?.tokenInfo
-                )
-            }
+        if let transferMethod = contractMethod as? TransferMethod, contract.ownerAddress == address {
+            return OutgoingEip20Decoration(
+                contractAddress: contract.contractAddress,
+                to: transferMethod.to,
+                value: transferMethod.value,
+                sentToSelf: transferMethod.to == address,
+                tokenInfo: events.compactMap { $0 as? Trc20TransferEvent }.first { $0.contractAddress == contract.contractAddress }?.tokenInfo
+            )
         }
 
         if let approveMethod = contractMethod as? ApproveMethod {

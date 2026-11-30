@@ -47,15 +47,7 @@ public enum Trc20DataProvider {
     public static func fetchDecimals(networkManager: NetworkManager, network: Network, apiKeys: [String], contractAddress: Address) async throws -> Int {
         let data = try await TronKit.Kit.call(networkManager: networkManager, network: network, contractAddress: contractAddress, data: DecimalsMethod().encodedABI(), apiKeys: apiKeys)
 
-        guard !data.isEmpty else {
-            throw TokenError.invalidHex
-        }
-
-        guard let bigIntValue = BigUInt(data.prefix(32).hs.hex, radix: 16) else {
-            throw TokenError.invalidHex
-        }
-
-        guard let value = Int(bigIntValue.description) else {
+        guard !data.isEmpty, let bigIntValue = BigUInt(data.prefix(32).hs.hex, radix: 16), let value = Int(bigIntValue.description) else {
             throw TokenError.invalidHex
         }
 
@@ -65,18 +57,33 @@ public enum Trc20DataProvider {
 
 extension Trc20DataProvider {
     class NameMethod: ContractMethod {
-        override var methodSignature: String { "name()" }
-        override var arguments: [Any] { [] }
+        override var methodSignature: String {
+            "name()"
+        }
+
+        override var arguments: [Any] {
+            []
+        }
     }
 
     class SymbolMethod: ContractMethod {
-        override var methodSignature: String { "symbol()" }
-        override var arguments: [Any] { [] }
+        override var methodSignature: String {
+            "symbol()"
+        }
+
+        override var arguments: [Any] {
+            []
+        }
     }
 
     class DecimalsMethod: ContractMethod {
-        override var methodSignature: String { "decimals()" }
-        override var arguments: [Any] { [] }
+        override var methodSignature: String {
+            "decimals()"
+        }
+
+        override var arguments: [Any] {
+            []
+        }
     }
 
     public enum TokenError: Error {

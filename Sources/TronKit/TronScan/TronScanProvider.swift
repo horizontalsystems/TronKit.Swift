@@ -9,9 +9,9 @@ class TronScanProvider {
     private let apiKey: String?
     private let pageLimit = 50
 
-    // Cursor format: "{effectiveMinTimestamp}:{start}"
-    // When approaching the 10K offset cap, effectiveMinTimestamp shifts to the last-seen timestamp
-    // so the next window starts fresh from that point.
+    /// Cursor format: "{effectiveMinTimestamp}:{start}"
+    /// When approaching the 10K offset cap, effectiveMinTimestamp shifts to the last-seen timestamp
+    /// so the next window starts fresh from that point.
     private struct Cursor {
         let effectiveMinTimestamp: Int
         let start: Int
@@ -57,8 +57,8 @@ class TronScanProvider {
         return map
     }
 
-    // Builds the next cursor after receiving `count` records from `currentCursor`.
-    // Returns nil if there are no more pages.
+    /// Builds the next cursor after receiving `count` records from `currentCursor`.
+    /// Returns nil if there are no more pages.
     private func nextCursor(currentCursor: Cursor, receivedCount: Int, lastTimestamp: Int?) -> String? {
         guard receivedCount >= pageLimit else {
             return nil // last page
@@ -216,7 +216,7 @@ extension TronScanProvider: IHistoryProvider {
 }
 
 extension TronScanProvider {
-    // Maps TronScan integer contractType to the string name used by ContractHelper
+    /// Maps TronScan integer contractType to the string name used by ContractHelper
     private static func contractTypeName(_ type: Int) -> String? {
         switch type {
         case 1: return "TransferContract"

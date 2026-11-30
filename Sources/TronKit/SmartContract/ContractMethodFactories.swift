@@ -10,7 +10,9 @@ public protocol IContractMethodsFactory: IContractMethodFactory {
 }
 
 extension IContractMethodsFactory {
-    var methodId: Data { Data() }
+    var methodId: Data {
+        Data()
+    }
 }
 
 open class ContractMethodFactories {

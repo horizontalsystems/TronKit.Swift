@@ -11,7 +11,7 @@ struct AccountInfoResponse: ImmutableMappable {
         self.trc20 = trc20
     }
 
-    public init(map: Map) throws {
+    init(map: Map) throws {
         balance = (try? map.value("balance")) ?? 0
 
         var trc20 = [Address: BigUInt]()

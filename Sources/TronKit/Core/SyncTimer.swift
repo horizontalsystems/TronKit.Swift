@@ -97,7 +97,7 @@ extension SyncTimer {
         case ready
         case notReady(error: Error)
 
-        public static func == (lhs: State, rhs: State) -> Bool {
+        static func == (lhs: State, rhs: State) -> Bool {
             switch (lhs, rhs) {
             case (.ready, .ready): return true
             case let (.notReady(lhsError), .notReady(rhsError)): return "\(lhsError)" == "\(rhsError)"

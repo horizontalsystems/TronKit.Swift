@@ -249,10 +249,10 @@ extension TransactionStorage {
         }
     }
 
-    // Fold a confirming incoming row into an existing one. Incoming wins for on-chain facts — including isFailed:
-    // this merge only fires when the incoming row is chain-synced (strict upgrade), so its outcome overrides a
-    // locally-guessed failure (e.g. a deadline-fail on a tx that actually landed). The existing row keeps its
-    // decoration-bearing contract. processed=false so process() re-emits the now-confirmed row.
+    /// Fold a confirming incoming row into an existing one. Incoming wins for on-chain facts — including isFailed:
+    /// this merge only fires when the incoming row is chain-synced (strict upgrade), so its outcome overrides a
+    /// locally-guessed failure (e.g. a deadline-fail on a tx that actually landed). The existing row keeps its
+    /// decoration-bearing contract. processed=false so process() re-emits the now-confirmed row.
     static func merge(existing: Transaction, incoming: Transaction) -> Transaction {
         Transaction(
             hash: existing.hash,
@@ -285,7 +285,9 @@ extension TransactionStorage {
                 let alreadyExists = try Trc20EventRecord
                     .filter(Trc20EventRecord.Columns.transactionHash == hash)
                     .fetchCount(db) > 0
-                if alreadyExists { continue }
+                if alreadyExists {
+                    continue
+                }
                 for transfer in transfers {
                     try transfer.save(db)
                 }

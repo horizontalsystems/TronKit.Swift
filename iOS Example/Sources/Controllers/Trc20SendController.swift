@@ -7,7 +7,7 @@ import UIKit
 
 class Trc20SendController: UIViewController {
     private let adapter: TrxAdapter = Manager.shared.adapter
-    private var estimatedFeeLimit: Int? = nil
+    private var estimatedFeeLimit: Int?
     private var cancellables = Set<AnyCancellable>()
 
     private let addressTextField = UITextField()
@@ -133,12 +133,9 @@ class Trc20SendController: UIViewController {
         guard let addressHex = addressTextField.text?.trimmingCharacters(in: .whitespaces),
               let valueText = amountTextField.text,
               let value = BigUInt(valueText),
-              value > 0
+              value > 0,
+              let address = try? Address(address: addressHex)
         else {
-            return
-        }
-
-        guard let address = try? Address(address: addressHex) else {
             return
         }
 

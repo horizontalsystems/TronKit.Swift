@@ -9,6 +9,11 @@ class AllowanceMethod: ContractMethod {
         super.init()
     }
 
-    override var methodSignature: String { "allowance(address,address)" }
-    override var arguments: [Any] { [owner, spender] }
+    override var methodSignature: String {
+        "allowance(address,address)"
+    }
+
+    override var arguments: [Any] {
+        [owner, spender]
+    }
 }

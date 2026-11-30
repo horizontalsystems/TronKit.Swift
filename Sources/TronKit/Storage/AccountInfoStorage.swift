@@ -27,8 +27,13 @@ class AccountInfoStorage {
     }
 
     private var trxId = "TRX"
-    private func trc10Id(name: String) -> String { "trc10/\(name)" }
-    private func trc20Id(contractAddress: String) -> String { "trc20/\(contractAddress)" }
+    private func trc10Id(name: String) -> String {
+        "trc10/\(name)"
+    }
+
+    private func trc20Id(contractAddress: String) -> String {
+        "trc20/\(contractAddress)"
+    }
 }
 
 extension AccountInfoStorage {

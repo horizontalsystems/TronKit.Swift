@@ -132,12 +132,9 @@ class SendController: UIViewController {
         guard let addressHex = addressTextField.text?.trimmingCharacters(in: .whitespaces),
               let valueText = amountTextField.text,
               let value = Int(valueText),
-              value > 0
+              value > 0,
+              let address = try? Address(address: addressHex)
         else {
-            return
-        }
-
-        guard let address = try? Address(address: addressHex) else {
             return
         }
 

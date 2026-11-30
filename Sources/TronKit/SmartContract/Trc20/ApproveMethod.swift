@@ -13,6 +13,11 @@ class ApproveMethod: ContractMethod {
         super.init()
     }
 
-    override var methodSignature: String { ApproveMethod.methodSignature }
-    override var arguments: [Any] { [spender, value] }
+    override var methodSignature: String {
+        ApproveMethod.methodSignature
+    }
+
+    override var arguments: [Any] {
+        [spender, value]
+    }
 }

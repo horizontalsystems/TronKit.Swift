@@ -61,11 +61,7 @@ class TronGridProvider {
             throw RequestError.invalidStatus
         }
 
-        guard let data = map["data"] as? [[String: Any]] else {
-            throw RequestError.invalidResponse
-        }
-
-        guard let meta = map["meta"] as? [String: Any] else {
+        guard let data = map["data"] as? [[String: Any]], let meta = map["meta"] as? [String: Any] else {
             throw RequestError.invalidResponse
         }
 
@@ -317,7 +313,7 @@ extension TronGridProvider: IHistoryProvider {
 }
 
 extension TronGridProvider {
-    public enum RequestError: Error {
+    enum RequestError: Error {
         case invalidResponse
         case invalidStatus
         case failedToFetchAccountInfo

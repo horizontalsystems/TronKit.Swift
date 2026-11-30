@@ -184,9 +184,9 @@ extension TransactionManager {
         process(initial: false)
     }
 
-    // Flip a still-pending injected row to failed (e.g. an externally broadcast transfer that never made it on-chain
-    // by its deadline). No-op if the row is missing, already confirmed (never override a real confirm), or already failed.
-    // Rebuilds the row processed=false so process() re-emits the failed state.
+    /// Flip a still-pending injected row to failed (e.g. an externally broadcast transfer that never made it on-chain
+    /// by its deadline). No-op if the row is missing, already confirmed (never override a real confirm), or already failed.
+    /// Rebuilds the row processed=false so process() re-emits the failed state.
     func markFailed(hash: Data) {
         guard let existing = storage.transaction(hash: hash), !existing.confirmed, !existing.isFailed else {
             return

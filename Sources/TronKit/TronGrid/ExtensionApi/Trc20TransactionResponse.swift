@@ -11,7 +11,7 @@ struct Trc20TransactionResponse: ImmutableMappable {
     let type: String
     let value: BigUInt
 
-    public init(map: Map) throws {
+    init(map: Map) throws {
         transactionId = try map.value("transaction_id", using: HexDataTransform())
         tokenInfo = try map.value("token_info")
         blockTimestamp = try map.value("block_timestamp")
@@ -39,7 +39,7 @@ extension Trc20TransactionResponse {
         let decimals: Int
         let name: String
 
-        public init(map: Map) throws {
+        init(map: Map) throws {
             symbol = try map.value("symbol")
             address = try map.value("address", using: StringAddressTransform())
             decimals = try map.value("decimals")

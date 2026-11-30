@@ -61,7 +61,7 @@ final class TransactionMergeTests: XCTestCase {
         XCTAssertEqual(row.contractsRaw, contract) // not clobbered to nil
     }
 
-    func testFalseBranchInsertsWhenAbsent() throws {
+    func testFalseBranchInsertsWhenAbsent() {
         let storage = makeStorage()
         let hash = h(0xC3)
         storage.save(transactions: [stub(hash: hash, timestamp: 100)], replaceOnConflict: false)
@@ -76,7 +76,9 @@ final class TransactionMergeTests: XCTestCase {
         return TransactionStorage(databaseDirectoryUrl: dir, databaseFileName: "test")
     }
 
-    private func h(_ byte: UInt8) -> Data { Data([byte]) }
+    private func h(_ byte: UInt8) -> Data {
+        Data([byte])
+    }
 
     private func tx(hash: Data, timestamp: Int, isFailed: Bool = false, blockNumber: Int? = nil, confirmed: Bool, fee: Int? = nil, contract: Data?) -> Transaction {
         Transaction(
