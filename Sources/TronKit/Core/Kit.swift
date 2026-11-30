@@ -261,7 +261,8 @@ public extension Kit {
             networkManager: networkManager,
             baseUrl: rpcSource.urls[0].absoluteString,
             apiKeys: rpcSource.apiKeys,
-            auth: rpcSource.auth
+            auth: rpcSource.auth,
+            headers: rpcSource.headers
         )
 
         // Build history provider from TransactionSource

@@ -12,7 +12,7 @@ class TronGridProvider {
     private var currentRpcId = 0
     private let pageLimit = 200
 
-    init(networkManager: NetworkManager, baseUrl: String, apiKeys: [String], auth: String? = nil) {
+    init(networkManager: NetworkManager, baseUrl: String, apiKeys: [String], auth: String? = nil, headers customHeaders: [String: String] = [:]) {
         self.networkManager = networkManager
         self.baseUrl = baseUrl.hasSuffix("/") ? baseUrl : baseUrl + "/"
 
@@ -23,6 +23,10 @@ class TronGridProvider {
         if let auth {
             let base64 = Data(auth.utf8).base64EncodedString()
             headers.add(.init(name: "Authorization", value: "Basic \(base64)"))
+        }
+
+        for (name, value) in customHeaders {
+            headers.add(.init(name: name, value: value))
         }
 
         authHeaders = headers
