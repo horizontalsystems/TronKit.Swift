@@ -1,4 +1,5 @@
 import Foundation
+import HsCryptoKit
 
 class TransactionSender {
     private let nodeApiProvider: INodeApiProvider
@@ -55,7 +56,8 @@ extension TransactionSender {
             throw Kit.SendError.abnormalSend
         }
 
-        let signature = try signer.signature(hash: createdTransaction.txID)
+        let hash = try Self.verifiedHash(rawDataHex: createdTransaction.rawDataHex, txID: createdTransaction.txID)
+        let signature = try signer.signature(hash: hash)
 
         var transaction = Protocol_Transaction()
         transaction.rawData = rawData
@@ -67,7 +69,19 @@ extension TransactionSender {
     }
 
     func broadcastTransaction(createdTransaction: CreatedTransactionResponse, signer: Signer) async throws {
-        let signature = try signer.signature(hash: createdTransaction.txID)
+        let hash = try Self.verifiedHash(rawDataHex: createdTransaction.rawDataHex, txID: createdTransaction.txID)
+        let signature = try signer.signature(hash: hash)
         return try await nodeApiProvider.broadcastTransaction(createdTransaction: createdTransaction, signature: signature)
+    }
+
+    /// The hash to sign: SHA-256 of the raw-data bytes, which must equal the given `txID`. The given `txID` itself is never signed.
+    static func verifiedHash(rawDataHex: Data, txID: Data) throws -> Data {
+        let hash = Crypto.sha256(rawDataHex)
+
+        guard hash == txID else {
+            throw Kit.SendError.abnormalSend
+        }
+
+        return hash
     }
 }

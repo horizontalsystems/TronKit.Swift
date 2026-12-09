@@ -19,14 +19,40 @@ First you need to initialize an `TronKit.Kit` instance
 ```swift
 import TronKit
 
-let address = try Address(hex: "0x...")
+let address = try Address(address: "T...")
 
-let TronKit = try Kit.instance(
+let tronKit = try Kit.instance(
         address: address,
+        network: .mainNet,
         walletId: "unique_wallet_id",
+        rpcSource: .tronGrid(network: .mainNet, apiKeys: ["<TronGrid API key>"]),
+        transactionSource: .tronGrid(network: .mainNet, apiKeys: ["<TronGrid API key>"]),
         minLogLevel: .error
 )
 ```
+
+### RPC source
+
+The `rpcSource` gives the nodes the kit sends its JSON-RPC (`/jsonrpc`) and full-node (`/wallet/*`) requests to; each node must serve both at its base URL.
+
+```swift
+// A single node
+let single = RpcSource(urls: [URL(string: "https://my-node.example")!], auth: "user:password")
+
+// TronGrid with API keys, rotated per request
+let tronGrid = RpcSource.tronGrid(network: .mainNet, apiKeys: ["key1", "key2"])
+
+// A pool of nodes, each with its own credentials
+let pool = RpcSource(nodes: [
+    RpcNode(url: URL(string: "https://node1.example")!, headers: ["X-API-Key": "..."]),
+    .tronGrid(network: .mainNet, apiKeys: ["key1"]),
+    RpcNode(url: URL(string: "https://my-node.example")!, auth: "user:password", isUserAdded: true),
+])
+```
+
+`RpcSource(urls:apiKeys:auth:headers:)` pools all the given URLs but gives the API keys, auth and headers to the node of the first URL only; the other URLs are used without credentials, so a secret meant for one backend is never sent to another. To give credentials to more than one node, use `RpcSource(nodes:)` with an `RpcNode` per node.
+
+With several nodes each request goes to the first healthy node in the given order and, when that node is unreachable, returns a server error or is rate limited, the same request goes to the next node; a failed node is moved behind the others for a cool-down that starts at 30 seconds (60 for a rate limit) and doubles up to 10 minutes. Errors in the request itself (a reverted call, a rejected transaction) are thrown at once, and a broadcast is never sent to another node after a failure that leaves open whether the first node took it. A single node is tried up to three times on node faults.
 
 ### Starting and Stopping
 

@@ -256,14 +256,8 @@ public extension Kit {
         let uniqueId = "\(walletId)-\(network.rawValue)"
         let networkManager = NetworkManager(logger: logger)
 
-        // Build RPC + Node provider from RpcSource
-        let tronProvider = TronGridProvider(
-            networkManager: networkManager,
-            baseUrl: rpcSource.urls[0].absoluteString,
-            apiKeys: rpcSource.apiKeys,
-            auth: rpcSource.auth,
-            headers: rpcSource.headers
-        )
+        // RPC + Node provider over the nodes of the RpcSource, failing over between them per request
+        let tronProvider = TronNodeProvider(networkManager: networkManager, nodes: rpcSource.nodes)
 
         // Build history provider from TransactionSource
         let historyProvider: IHistoryProvider? = transactionSource.map { source in
@@ -327,7 +321,7 @@ public extension Kit {
     }
 
     static func call(networkManager: NetworkManager, network: Network, contractAddress: Address, data: Data, apiKeys: [String]) async throws -> Data {
-        let provider = TronGridProvider(networkManager: networkManager, baseUrl: network.tronGridUrl, apiKeys: apiKeys)
+        let provider = TronNodeProvider(networkManager: networkManager, nodes: [.tronGrid(network: network, apiKeys: apiKeys)])
         return try await provider.fetch(rpc: CallJsonRpc(contractAddress: contractAddress, data: data))
     }
 
