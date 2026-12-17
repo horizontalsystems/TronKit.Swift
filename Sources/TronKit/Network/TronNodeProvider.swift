@@ -165,11 +165,11 @@ extension TronNodeProvider: INodeApiProvider {
     func fetchAccount(address: String) async throws -> NodeAccountResponse? {
         try await fullNodeFetch(path: "wallet/getaccount", parameters: ["address": address, "visible": true]) { map -> NodeAccountResponse? in
             // Empty object {} or missing balance means account does not exist / is inactive
-            guard let balance = map["balance"] as? Int else {
+            guard let value = map["balance"] else {
                 return nil
             }
 
-            guard balance >= 0 else {
+            guard let balance = value as? Int, balance >= 0 else {
                 throw RequestError.invalidResponse
             }
 

@@ -118,6 +118,10 @@ struct InternalTransactionResponse: ImmutableMappable, ITransactionResponse {
             note = try map.value("note")
             rejected = try map.value("rejected")
             value = try map.value("call_value._")
+
+            guard value >= 0 else {
+                throw MapError(key: "call_value._", currentValue: value, reason: "Negative value")
+            }
         }
     }
 }

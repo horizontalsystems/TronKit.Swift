@@ -81,25 +81,22 @@ extension TronScanProvider: IHistoryProvider {
     func fetchAccountInfo(address: String) async throws -> AccountInfoResponse {
         let map = try await fetch(path: "account", parameters: ["address": address])
 
-        let balance = (map["balance"] as? Int) ?? 0
-
-        guard balance >= 0 else {
+        guard let tokenBalances = (map["trc20token_balances"] ?? []) as? [[String: Any]] else {
             throw RequestError.invalidResponse
         }
 
-        var trc20 = [Address: BigUInt]()
-        if let tokenBalances = map["trc20token_balances"] as? [[String: Any]] {
-            for token in tokenBalances {
-                guard let contractAddress = token["tokenId"] as? String,
-                      let balanceStr = token["balance"] as? String,
-                      let address = try? Address(address: contractAddress),
-                      let value = BigUInt(balanceStr, radix: 10)
-                else { continue }
-                trc20[address] = value
+        let trc20 = try tokenBalances.map { token -> (contractAddress: String, balance: Any?) in
+            guard let contractAddress = token["tokenId"] as? String else {
+                throw RequestError.invalidResponse
             }
+
+            return (contractAddress, token["balance"])
         }
 
-        return AccountInfoResponse(balance: balance, trc20: trc20)
+        return try AccountInfoResponse(
+            balance: AccountInfoResponse.trxBalance(map["balance"]),
+            trc20: AccountInfoResponse.trc20Balances(trc20)
+        )
     }
 
     func fetchTransactions(address: String, minTimestamp: Int, cursor: String?) async throws -> ([ITransactionResponse], nextCursor: String?) {
@@ -201,6 +198,10 @@ extension TronScanProvider: IHistoryProvider {
             let symbol = (tokenInfo["tokenAbbr"] as? String) ?? ""
             let name = (tokenInfo["tokenName"] as? String) ?? ""
             let decimals = (tokenInfo["tokenDecimal"] as? Int) ?? 0
+
+            guard Trc20TransactionResponse.TokenInfo.isValid(decimals: decimals) else {
+                return nil
+            }
 
             return Trc20TransactionResponse(
                 transactionId: txId,

@@ -83,7 +83,8 @@ extension TronGridProvider: IHistoryProvider {
             }
         }
 
-        let nextCursor: String? = transactions.count < pageLimit ? nil : (result.meta["fingerprint"] as? String)
+        // By the received count: an unparseable item must not end the paging
+        let nextCursor: String? = result.data.count < pageLimit ? nil : (result.meta["fingerprint"] as? String)
         return (transactions, nextCursor)
     }
 
@@ -100,7 +101,8 @@ extension TronGridProvider: IHistoryProvider {
 
         let result = try await extensionApiFetch(path: path, parameters: parameters)
         let transactions = result.data.compactMap { try? Trc20TransactionResponse(JSON: $0) }
-        let nextCursor: String? = transactions.count < pageLimit ? nil : (result.meta["fingerprint"] as? String)
+        // By the received count: an unparseable item must not end the paging
+        let nextCursor: String? = result.data.count < pageLimit ? nil : (result.meta["fingerprint"] as? String)
         return (transactions, nextCursor)
     }
 }

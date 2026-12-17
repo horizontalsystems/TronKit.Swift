@@ -41,6 +41,11 @@ public struct TransferContract: Contract {
 
     public init(map: Map) throws {
         amount = try map.value("amount")
+
+        guard amount >= 0 else {
+            throw MapError(key: "amount", currentValue: amount, reason: "Negative amount")
+        }
+
         ownerAddress = try map.value("owner_address", using: HexAddressTransform())
         toAddress = try map.value("to_address", using: HexAddressTransform())
     }
@@ -435,6 +440,11 @@ public struct TriggerSmartContract: Contract {
         ownerAddress = try map.value("owner_address", using: HexAddressTransform())
         contractAddress = try map.value("contract_address", using: HexAddressTransform())
         callValue = try map.value("call_value")
+
+        if let callValue, callValue < 0 {
+            throw MapError(key: "call_value", currentValue: callValue, reason: "Negative value")
+        }
+
         callTokenValue = try? map.value("call_token_value")
         tokenId = try? map.value("token_id")
         functionSelector = nil

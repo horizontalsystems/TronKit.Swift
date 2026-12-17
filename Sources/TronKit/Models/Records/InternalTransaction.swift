@@ -38,7 +38,8 @@ public class InternalTransaction: Record {
         timestamp = try row.required(Columns.timestamp)
         from = try row.required(Columns.from)
         to = try row.required(Columns.to)
-        value = try row.required(Columns.value)
+        // A negative value stored by an older version traps in the app, and throwing would block the whole history
+        value = try max(row.required(Columns.value), 0)
         internalTxId = try row.required(Columns.internalTxId)
 
         try super.init(row: row)

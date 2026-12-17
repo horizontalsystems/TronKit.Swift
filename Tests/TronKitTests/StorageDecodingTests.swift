@@ -17,6 +17,27 @@ final class StorageDecodingTests: XCTestCase {
         XCTAssertThrowsError(try storage.internalTransactions(hashes: [hash]))
     }
 
+    func testStoredAmountsOutOfRangeAreZero() throws {
+        let database = try TestDatabase()
+        let storage = try transactionStorage(database: database)
+        let hash = try saveTransaction(storage: storage)
+        let address = Data([0x41]) + Data(repeating: 1, count: 20)
+        try database.execute(
+            "INSERT INTO internal_transactions (internalTxId, transactionHash, timestamp, \"from\", \"to\", value) VALUES ('id', ?, 1, ?, ?, -1)",
+            arguments: [hash, address, address]
+        )
+        try database.execute(
+            """
+            INSERT INTO events (transactionHash, type, blockNumber, contractAddress, "from", "to", value, tokenName, tokenSymbol, tokenDecimal)
+            VALUES (?, 'Transfer', 1, ?, ?, ?, '1', 'Token', 'T', -9223372036854775808)
+            """,
+            arguments: [hash, address, address, address]
+        )
+
+        XCTAssertEqual(try storage.internalTransactions().map(\.value), [0])
+        XCTAssertEqual(try storage.trc20Events().map(\.tokenDecimal), [0])
+    }
+
     func testNonNumericBalanceThrows() throws {
         let database = try TestDatabase()
         let storage = try AccountInfoStorage(databaseDirectoryUrl: database.directory, databaseFileName: database.fileName)

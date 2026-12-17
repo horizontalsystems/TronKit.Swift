@@ -56,7 +56,9 @@ public class Trc20EventRecord: Record {
         value = try row.required(Columns.value)
         tokenName = try row.required(Columns.tokenName)
         tokenSymbol = try row.required(Columns.tokenSymbol)
-        tokenDecimal = try row.required(Columns.tokenDecimal)
+        // Decimals out of range stored by an older version trap in the app, and throwing would block the whole history
+        let decimals: Int = try row.required(Columns.tokenDecimal)
+        tokenDecimal = Trc20TransactionResponse.TokenInfo.isValid(decimals: decimals) ? decimals : 0
 
         try super.init(row: row)
     }

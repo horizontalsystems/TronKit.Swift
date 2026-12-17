@@ -30,6 +30,34 @@ final class InputHardeningTests: XCTestCase {
         XCTAssertNil(transaction.contract)
     }
 
+    func testContractWithNegativeAmountIsUnknown() {
+        let address = "41" + String(repeating: "01", count: 20)
+        let transfer: [String: Any] = ["owner_address": address, "to_address": address]
+        let trigger: [String: Any] = ["owner_address": address, "contract_address": address, "data": "a9059cbb"]
+
+        func contract(type: String, value: [String: Any]) -> Contract? {
+            Transaction(
+                hash: Data([0xA1]), timestamp: 1, isFailed: false, confirmed: true,
+                contractsMap: [["type": type, "parameter": ["value": value]]]
+            ).contract
+        }
+
+        XCTAssertTrue(contract(type: "TransferContract", value: transfer.merging(["amount": 1]) { $1 }) is TransferContract)
+        XCTAssertTrue(contract(type: "TransferContract", value: transfer.merging(["amount": -1]) { $1 }) is UnknownContract)
+        XCTAssertTrue(contract(type: "TriggerSmartContract", value: trigger.merging(["call_value": 0]) { $1 }) is TriggerSmartContract)
+        XCTAssertTrue(contract(type: "TriggerSmartContract", value: trigger.merging(["call_value": -1]) { $1 }) is UnknownContract)
+    }
+
+    func testNegativeInternalValueAndInvalidDecimalsThrow() {
+        XCTAssertNoThrow(try InternalTransactionResponse.InternalTxData(JSON: ["note": "", "rejected": false, "call_value": ["_": 1]]))
+        XCTAssertThrowsError(try InternalTransactionResponse.InternalTxData(JSON: ["note": "", "rejected": false, "call_value": ["_": -1]]))
+
+        let tokenInfo: [String: Any] = ["symbol": "T", "name": "Token", "address": "TC54MPJhefAw3De5KLHzox4rNwvTNHfAvP"]
+        XCTAssertNoThrow(try Trc20TransactionResponse.TokenInfo(JSON: tokenInfo.merging(["decimals": 255]) { $1 }))
+        XCTAssertThrowsError(try Trc20TransactionResponse.TokenInfo(JSON: tokenInfo.merging(["decimals": 256]) { $1 }))
+        XCTAssertThrowsError(try Trc20TransactionResponse.TokenInfo(JSON: tokenInfo.merging(["decimals": Int.min]) { $1 }))
+    }
+
     func testNegativeBalanceOfHistoryProviderThrows() {
         XCTAssertThrowsError(try AccountInfoResponse(JSON: ["balance": -1]))
     }
@@ -113,6 +141,20 @@ final class InputHardeningTests: XCTestCase {
         XCTAssertThrowsError(try Signer.instance(privateKey: privateKey))
         XCTAssertThrowsError(try Signer.address(privateKey: privateKey))
         XCTAssertThrowsError(try Signer.sign(hash: Data(repeating: 1, count: 32), privateKey: privateKey))
+    }
+
+    func testPrivateKeyOutsideTheCurveOrderThrows() throws {
+        let order = try XCTUnwrap("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141".hs.hexData)
+
+        for privateKey in [Data(count: 32), order, Data(repeating: 0xFF, count: 32)] {
+            XCTAssertThrowsError(try Signer.instance(privateKey: privateKey))
+            XCTAssertThrowsError(try Signer.address(privateKey: privateKey))
+            XCTAssertThrowsError(try Signer.privateKey(string: privateKey.hs.hex))
+            XCTAssertThrowsError(try Signer.sign(hash: Data(repeating: 1, count: 32), privateKey: privateKey))
+        }
+
+        XCTAssertNoThrow(try Signer.address(privateKey: order.dropLast() + [0x40]))
+        XCTAssertNoThrow(try Signer.address(privateKey: Data(count: 31) + [1]))
     }
 
     // MARK: - helpers

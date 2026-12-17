@@ -39,10 +39,19 @@ extension Trc20TransactionResponse {
         let decimals: Int
         let name: String
 
+        static func isValid(decimals: Int) -> Bool {
+            (0 ... 255).contains(decimals)
+        }
+
         init(map: Map) throws {
             symbol = try map.value("symbol")
             address = try map.value("address", using: StringAddressTransform())
             decimals = try map.value("decimals")
+
+            guard Self.isValid(decimals: decimals) else {
+                throw MapError(key: "decimals", currentValue: decimals, reason: "Out of range")
+            }
+
             name = try map.value("name")
         }
 

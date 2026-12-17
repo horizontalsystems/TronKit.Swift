@@ -5,6 +5,11 @@ import HsCryptoKit
 import HsToolKit
 
 public class Signer {
+    private static let curveOrder = Data([
+        0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
+        0xBA, 0xAE, 0xDC, 0xE6, 0xAF, 0x48, 0xA0, 0x3B, 0xBF, 0xD2, 0x5E, 0x8C, 0xD0, 0x36, 0x41, 0x41,
+    ])
+
     private let privateKey: Data
 
     init(privateKey: Data) {
@@ -61,10 +66,14 @@ public extension Signer {
         return try Crypto.ellipticSign(hash, privateKey: privateKey)
     }
 
-    /// HsCryptoKit traps on a key of another length
+    /// HsCryptoKit traps on a key of another length, and secp256k1 aborts on the public key of a key outside 1 ..< n
     private static func validate(privateKey: Data) throws {
         guard privateKey.count == 32 else {
             throw PrivateKeyValidationError.invalidDataLength
+        }
+
+        guard privateKey.contains(where: { $0 != 0 }), privateKey.lexicographicallyPrecedes(curveOrder) else {
+            throw PrivateKeyValidationError.invalidDataString
         }
     }
 }
