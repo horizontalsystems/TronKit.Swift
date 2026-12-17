@@ -4,12 +4,12 @@ import GRDB
 class TransactionStorage {
     private let dbPool: DatabasePool
 
-    init(databaseDirectoryUrl: URL, databaseFileName: String) {
+    init(databaseDirectoryUrl: URL, databaseFileName: String) throws {
         let databaseURL = databaseDirectoryUrl.appendingPathComponent("\(databaseFileName).sqlite")
 
-        dbPool = try! DatabasePool(path: databaseURL.path)
+        dbPool = try .tronKitPool(path: databaseURL.path)
 
-        try! migrator.migrate(dbPool)
+        try migrator.migrate(dbPool)
     }
 
     var migrator: DatabaseMigrator {
@@ -90,8 +90,8 @@ class TransactionStorage {
 }
 
 extension TransactionStorage {
-    func transactionsBefore(tagQueries: [TransactionTagQuery], hash: Data?, descending: Bool, limit: Int?) -> [Transaction] {
-        try! dbPool.read { db in
+    func transactionsBefore(tagQueries: [TransactionTagQuery], hash: Data?, descending: Bool, limit: Int?) throws -> [Transaction] {
+        try dbPool.read { db in
             var arguments = [DatabaseValueConvertible]()
             var whereConditions = ["\(Transaction.Columns.processed) = 1"]
             let queries = tagQueries.filter { !$0.isEmpty }
@@ -175,14 +175,14 @@ extension TransactionStorage {
         }
     }
 
-    func unprocessedTransactions() -> [Transaction] {
-        try! dbPool.read { db in
+    func unprocessedTransactions() throws -> [Transaction] {
+        try dbPool.read { db in
             try Transaction.filter(Transaction.Columns.processed == false).fetchAll(db)
         }
     }
 
-    func pendingTransactions() -> [Transaction] {
-        try! dbPool.read { db in
+    func pendingTransactions() throws -> [Transaction] {
+        try dbPool.read { db in
             try Transaction
                 .filter(Transaction.Columns.confirmed == false)
                 .filter(Transaction.Columns.isFailed == false) // failed IS an outcome — not pending
@@ -190,48 +190,40 @@ extension TransactionStorage {
         }
     }
 
-    func lastInternalTransaction() -> InternalTransaction? {
-        try! dbPool.read { db in
-            try InternalTransaction
-                .order(Transaction.Columns.blockNumber.desc)
-                .fetchOne(db)
-        }
-    }
-
-    func internalTransactions() -> [InternalTransaction] {
-        try! dbPool.read { db in
+    func internalTransactions() throws -> [InternalTransaction] {
+        try dbPool.read { db in
             try InternalTransaction.fetchAll(db)
         }
     }
 
-    func internalTransactions(hashes: [Data]) -> [InternalTransaction] {
-        try! dbPool.read { db in
+    func internalTransactions(hashes: [Data]) throws -> [InternalTransaction] {
+        try dbPool.read { db in
             try InternalTransaction
                 .filter(hashes.contains(InternalTransaction.Columns.transactionHash))
                 .fetchAll(db)
         }
     }
 
-    func trc20Events() -> [Trc20EventRecord] {
-        try! dbPool.read { db in
+    func trc20Events() throws -> [Trc20EventRecord] {
+        try dbPool.read { db in
             try Trc20EventRecord.fetchAll(db)
         }
     }
 
-    func trc20Events(hashes: [Data]) -> [Trc20EventRecord] {
-        try! dbPool.read { db in
+    func trc20Events(hashes: [Data]) throws -> [Trc20EventRecord] {
+        try dbPool.read { db in
             try Trc20EventRecord
                 .filter(hashes.contains(Trc20EventRecord.Columns.transactionHash))
                 .fetchAll(db)
         }
     }
 
-    func transaction(hash: Data) -> Transaction? {
-        try? dbPool.read { db in try Transaction.filter(Transaction.Columns.hash == hash).fetchOne(db) }
+    func transaction(hash: Data) throws -> Transaction? {
+        try dbPool.read { db in try Transaction.filter(Transaction.Columns.hash == hash).fetchOne(db) }
     }
 
-    func save(transactions: [Transaction], replaceOnConflict: Bool) {
-        try! dbPool.write { db in
+    func save(transactions: [Transaction], replaceOnConflict: Bool) throws {
+        try dbPool.write { db in
             for transaction in transactions {
                 if !replaceOnConflict,
                    let existing = try Transaction.filter(Transaction.Columns.hash == transaction.hash).fetchOne(db)
@@ -270,16 +262,16 @@ extension TransactionStorage {
         )
     }
 
-    func save(internalTransactions: [InternalTransaction]) {
-        try! dbPool.write { db in
+    func save(internalTransactions: [InternalTransaction]) throws {
+        try dbPool.write { db in
             for internalTransaction in internalTransactions {
                 try internalTransaction.save(db)
             }
         }
     }
 
-    func save(trc20Transfers: [Trc20EventRecord]) {
-        try! dbPool.write { db in
+    func save(trc20Transfers: [Trc20EventRecord]) throws {
+        try dbPool.write { db in
             let transfersByHash = Dictionary(grouping: trc20Transfers, by: { $0.transactionHash })
             for (hash, transfers) in transfersByHash {
                 let alreadyExists = try Trc20EventRecord
@@ -295,17 +287,19 @@ extension TransactionStorage {
         }
     }
 
-    func save(tags: [TransactionTagRecord]) {
-        try! dbPool.write { db in
+    /// Saves the tags and marks the transactions processed in one transaction
+    func saveProcessed(hashes: [Data], tags: [TransactionTagRecord]) throws {
+        try dbPool.write { db in
             for tag in tags {
                 try tag.save(db)
             }
-        }
-    }
 
-    func markProcessed() {
-        try! dbPool.write { db in
-            _ = try Transaction.updateAll(db, [Transaction.Columns.processed.set(to: true)])
+            // Row by row, because one IN list could exceed SQLite's variable limit
+            for hash in hashes {
+                _ = try Transaction
+                    .filter(Transaction.Columns.hash == hash)
+                    .updateAll(db, [Transaction.Columns.processed.set(to: true)])
+            }
         }
     }
 
@@ -317,8 +311,13 @@ extension TransactionStorage {
                 .distinct()
             let rows = try Row.fetchAll(db, request)
 
-            return rows.compactMap { row in
-                TagToken(protocol: row[0], contractAddress: row[1])
+            return try rows.compactMap { row in
+                // A protocol written by a newer build is skipped, so that it does not lose the whole list
+                guard let tagProtocol = TransactionTag.TagProtocol.fromDatabaseValue(row[0]) else {
+                    return nil
+                }
+
+                return try TagToken(protocol: tagProtocol, contractAddress: row.optional(TransactionTagRecord.Columns.contractAddress))
             }
         }
     }

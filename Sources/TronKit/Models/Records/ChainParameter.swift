@@ -21,8 +21,8 @@ class ChainParameter: Record {
     }
 
     required init(row: Row) throws {
-        key = row[Columns.key]
-        value = row[Columns.value]
+        key = try row.required(Columns.key)
+        value = try row.optional(Columns.value)
 
         try super.init(row: row)
     }

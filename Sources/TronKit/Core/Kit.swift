@@ -114,6 +114,11 @@ public extension Kit {
         transactionManager.fullTransactions(tagQueries: tagQueries, hash: hash, descending: descending, limit: limit)
     }
 
+    /// Same as `transactions(...)`, but a storage error is thrown instead of returning an empty list
+    func loadTransactions(tagQueries: [TransactionTagQuery], hash: Data? = nil, descending: Bool, limit: Int? = nil) throws -> [FullTransaction] {
+        try transactionManager.loadFullTransactions(tagQueries: tagQueries, hash: hash, descending: descending, limit: limit)
+    }
+
     func pendingTransactions() -> [FullTransaction] {
         transactionManager.pendingTransaction()
     }
@@ -271,15 +276,15 @@ public extension Kit {
 
         let reachabilityManager = ReachabilityManager()
         let databaseDirectoryUrl = try dataDirectoryUrl()
-        let syncerStorage = SyncerStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "syncer-state-storage-\(uniqueId)")
-        let accountInfoStorage = AccountInfoStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "account-info-storage-\(uniqueId)")
-        let transactionStorage = TransactionStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "transactions-storage-\(uniqueId)")
+        let syncerStorage = try SyncerStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "syncer-state-storage-\(uniqueId)")
+        let accountInfoStorage = try AccountInfoStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "account-info-storage-\(uniqueId)")
+        let transactionStorage = try TransactionStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "transactions-storage-\(uniqueId)")
 
-        let accountInfoManager = AccountInfoManager(storage: accountInfoStorage)
+        let accountInfoManager = AccountInfoManager(storage: accountInfoStorage, logger: logger)
         let decorationManager = DecorationManager(userAddress: address, storage: transactionStorage)
-        let transactionManager = TransactionManager(userAddress: address, storage: transactionStorage, decorationManager: decorationManager)
+        let transactionManager = TransactionManager(userAddress: address, storage: transactionStorage, decorationManager: decorationManager, logger: logger)
 
-        let chainParameterManager = ChainParameterManager(nodeApiProvider: tronProvider, storage: syncerStorage)
+        let chainParameterManager = ChainParameterManager(nodeApiProvider: tronProvider, storage: syncerStorage, logger: logger)
         let feeProvider = FeeProvider(rpcApiProvider: tronProvider, nodeApiProvider: tronProvider, chainParameterManager: chainParameterManager)
 
         let syncTimer = SyncTimer(reachabilityManager: reachabilityManager, syncInterval: 30)
@@ -292,7 +297,8 @@ public extension Kit {
             historyProvider: historyProvider,
             storage: syncerStorage,
             address: address,
-            gaslessAccount: gaslessAccount
+            gaslessAccount: gaslessAccount,
+            logger: logger
         )
 
         let transactionSyncer = historyProvider.map {

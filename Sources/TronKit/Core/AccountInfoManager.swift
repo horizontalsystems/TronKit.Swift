@@ -1,13 +1,20 @@
 import BigInt
 import Combine
 import HsExtensions
+import HsToolKit
 
 class AccountInfoManager {
     private let storage: AccountInfoStorage
+    private let logger: Logger?
     private var watchedTokens = Set<Address>()
 
-    init(storage: AccountInfoStorage) {
+    // The last values known in this session, returned when a read fails
+    private var cachedTrxBalance: BigUInt?
+    private var cachedTrc20Balances = [Address: BigUInt]()
+
+    init(storage: AccountInfoStorage, logger: Logger? = nil) {
         self.storage = storage
+        self.logger = logger
     }
 
     private let trxBalanceSubject = PassthroughSubject<BigUInt, Never>()
@@ -15,7 +22,14 @@ class AccountInfoManager {
     private let accountActiveSubject = PassthroughSubject<Bool, Never>()
 
     var trxBalance: BigUInt {
-        storage.trxBalance ?? 0
+        do {
+            let balance = try storage.trxBalance()
+            cachedTrxBalance = cachedTrxBalance ?? balance
+            return balance ?? 0
+        } catch {
+            logger?.storageError(error, context: "read TRX balance")
+            return cachedTrxBalance ?? 0
+        }
     }
 
     var accountActive: Bool = true {
@@ -31,7 +45,14 @@ extension AccountInfoManager {
     }
 
     func trc20Balance(contractAddress: Address) -> BigUInt {
-        storage.trc20Balance(address: contractAddress.base58) ?? 0
+        do {
+            let balance = try storage.trc20Balance(address: contractAddress.base58)
+            cachedTrc20Balances[contractAddress] = cachedTrc20Balances[contractAddress] ?? balance
+            return balance ?? 0
+        } catch {
+            logger?.storageError(error, context: "read TRC20 balance")
+            return cachedTrc20Balances[contractAddress] ?? 0
+        }
     }
 
     func trc20BalancePublisher(contractAddress: Address) -> AnyPublisher<BigUInt, Never> {
@@ -42,30 +63,45 @@ extension AccountInfoManager {
         accountActiveSubject.eraseToAnyPublisher()
     }
 
-    /// Full sync via history provider: replaces all TRC20 balances at once
-    func handle(accountInfoResponse: AccountInfoResponse) {
-        accountActive = true
+    /// Full sync via history provider: replaces all TRC20 balances at once.
+    /// The response has only non-zero balances, so watched tokens absent from it are stored as 0 to appear in the UI.
+    func handle(accountInfoResponse: AccountInfoResponse) throws {
         let trxBalance = BigUInt(accountInfoResponse.balance)
-        storage.save(trxBalance: trxBalance)
-        trxBalanceSubject.send(trxBalance)
+        var trc20Balances = accountInfoResponse.trc20
 
-        storage.clearTrc20Balances()
-        for (address, value) in accountInfoResponse.trc20 {
-            storage.save(trc20Balance: value, address: address.base58)
+        for contractAddress in watchedTokens where trc20Balances[contractAddress] == nil {
+            trc20Balances[contractAddress] = .zero
+        }
+
+        try storage.save(trxBalance: trxBalance, trc20Balances: Dictionary(trc20Balances.map { ($0.key.base58, $0.value) }, uniquingKeysWith: { $1 }))
+
+        cachedTrxBalance = trxBalance
+        cachedTrc20Balances = trc20Balances
+        accountActive = true
+
+        trxBalanceSubject.send(trxBalance)
+        for (address, value) in trc20Balances {
             trc20BalanceSubject.send((address, value))
         }
     }
 
     /// RPC sync: updates TRX balance only, does not touch TRC20 balances
-    func handle(trxBalance: BigUInt) {
+    func handle(trxBalance: BigUInt) throws {
+        try storage.save(trxBalance: trxBalance)
+
+        cachedTrxBalance = trxBalance
         accountActive = true
-        storage.save(trxBalance: trxBalance)
+
         trxBalanceSubject.send(trxBalance)
     }
 
-    /// RPC sync: updates a single TRC20 balance without clearing others
-    func handle(trc20Balance: BigUInt, contractAddress: Address) {
-        storage.save(trc20Balance: trc20Balance, address: contractAddress.base58)
+    /// RPC sync: updates a single TRC20 balance without clearing others.
+    /// Does not touch `accountActive`: a gasless account can hold TRC20 tokens while inactive.
+    func handle(trc20Balance: BigUInt, contractAddress: Address) throws {
+        try storage.save(trc20Balance: trc20Balance, address: contractAddress.base58)
+
+        cachedTrc20Balances[contractAddress] = trc20Balance
+
         trc20BalanceSubject.send((contractAddress, trc20Balance))
     }
 
@@ -74,8 +110,8 @@ extension AccountInfoManager {
     }
 
     /// All addresses to sync balances for: previously seen (non-zero) + manually watched
-    func trc20AddressesToSync() -> [Address] {
-        let known = Set(storage.allTrc20Addresses().compactMap { try? Address(address: $0) })
+    func trc20AddressesToSync() throws -> [Address] {
+        let known = try Set(storage.allTrc20Addresses().compactMap { try? Address(address: $0) })
         return Array(known.union(watchedTokens))
     }
 

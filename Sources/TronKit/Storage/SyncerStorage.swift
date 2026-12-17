@@ -4,12 +4,12 @@ import GRDB
 class SyncerStorage {
     private let dbPool: DatabasePool
 
-    init(databaseDirectoryUrl: URL, databaseFileName: String) {
+    init(databaseDirectoryUrl: URL, databaseFileName: String) throws {
         let databaseURL = databaseDirectoryUrl.appendingPathComponent("\(databaseFileName).sqlite")
 
-        dbPool = try! DatabasePool(path: databaseURL.path)
+        dbPool = try .tronKitPool(path: databaseURL.path)
 
-        try! migrator.migrate(dbPool)
+        try migrator.migrate(dbPool)
     }
 
     var migrator: DatabaseMigrator {
@@ -45,41 +45,41 @@ class SyncerStorage {
 }
 
 extension SyncerStorage {
-    var lastBlockHeight: Int? {
-        try? dbPool.read { db in
+    func lastBlockHeight() throws -> Int? {
+        try dbPool.read { db in
             try LastBlockHeight.fetchOne(db)?.height
         }
     }
 
-    func save(lastBlockHeight: Int) {
-        _ = try! dbPool.write { db in
+    func save(lastBlockHeight: Int) throws {
+        try dbPool.write { db in
             let state = try LastBlockHeight.fetchOne(db) ?? LastBlockHeight()
             state.height = lastBlockHeight
             try state.insert(db)
         }
     }
 
-    func lastTransactionTimestamp(apiPath: String) -> Int? {
-        try? dbPool.read { db in
+    func lastTransactionTimestamp(apiPath: String) throws -> Int? {
+        try dbPool.read { db in
             try TransactionSyncTimestamp.filter(TransactionSyncTimestamp.Columns.apiPath == apiPath).fetchOne(db)?.lastTransactionTimestamp
         }
     }
 
-    func save(apiPath: String, lastTransactionTimestamp timestamp: Int) {
-        _ = try! dbPool.write { db in
+    func save(apiPath: String, lastTransactionTimestamp timestamp: Int) throws {
+        try dbPool.write { db in
             let txSyncTimestamp = TransactionSyncTimestamp(apiPath: apiPath, lastTransactionTimestamp: timestamp)
             try txSyncTimestamp.insert(db)
         }
     }
 
-    func chainParameter(key: String) -> Int? {
-        try? dbPool.read { db in
+    func chainParameter(key: String) throws -> Int? {
+        try dbPool.read { db in
             try ChainParameter.filter(ChainParameter.Columns.key == key).fetchOne(db)?.value
         }
     }
 
-    func saveChainParameter(key: String, value: Int?) {
-        _ = try! dbPool.write { db in
+    func saveChainParameter(key: String, value: Int?) throws {
+        try dbPool.write { db in
             let parameter = ChainParameter(key: key, value: value)
             try parameter.insert(db)
         }

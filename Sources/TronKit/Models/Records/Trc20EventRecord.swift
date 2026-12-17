@@ -47,16 +47,16 @@ public class Trc20EventRecord: Record {
     }
 
     public required init(row: Row) throws {
-        transactionHash = row[Columns.transactionHash]
-        type = row[Columns.type]
-        blockTimestamp = row[Columns.blockNumber]
-        contractAddress = row[Columns.contractAddress]
-        from = row[Columns.from]
-        to = row[Columns.to]
-        value = row[Columns.value]
-        tokenName = row[Columns.tokenName]
-        tokenSymbol = row[Columns.tokenSymbol]
-        tokenDecimal = row[Columns.tokenDecimal]
+        transactionHash = try row.required(Columns.transactionHash)
+        type = try row.required(Columns.type)
+        blockTimestamp = try row.required(Columns.blockNumber)
+        contractAddress = try row.required(Columns.contractAddress)
+        from = try row.required(Columns.from)
+        to = try row.required(Columns.to)
+        value = try row.required(Columns.value)
+        tokenName = try row.required(Columns.tokenName)
+        tokenSymbol = try row.required(Columns.tokenSymbol)
+        tokenDecimal = try row.required(Columns.tokenDecimal)
 
         try super.init(row: row)
     }

@@ -34,12 +34,12 @@ final class TransactionMergeTests: XCTestCase {
     // MARK: - save(transactions:replaceOnConflict: false) predicate
 
     func testFalseBranchMergesWhenIncomingConfirmsPending() throws {
-        let storage = makeStorage()
+        let storage = try makeStorage()
         let hash = h(0xA1)
         let contract = Data([0x09])
-        storage.save(transactions: [tx(hash: hash, timestamp: 100, confirmed: false, contract: contract)], replaceOnConflict: true)
+        try storage.save(transactions: [tx(hash: hash, timestamp: 100, confirmed: false, contract: contract)], replaceOnConflict: true)
 
-        storage.save(transactions: [stub(hash: hash, timestamp: 200)], replaceOnConflict: false)
+        try storage.save(transactions: [stub(hash: hash, timestamp: 200)], replaceOnConflict: false)
 
         let row = try XCTUnwrap(storage.unprocessedTransactions().first { $0.hash == hash })
         XCTAssertTrue(row.confirmed)
@@ -49,31 +49,31 @@ final class TransactionMergeTests: XCTestCase {
     }
 
     func testFalseBranchKeepsExistingWhenAlreadyConfirmed() throws {
-        let storage = makeStorage()
+        let storage = try makeStorage()
         let hash = h(0xB2)
         let contract = Data([0x09])
-        storage.save(transactions: [tx(hash: hash, timestamp: 100, blockNumber: 1, confirmed: true, contract: contract)], replaceOnConflict: true)
+        try storage.save(transactions: [tx(hash: hash, timestamp: 100, blockNumber: 1, confirmed: true, contract: contract)], replaceOnConflict: true)
 
-        storage.save(transactions: [stub(hash: hash, timestamp: 999)], replaceOnConflict: false)
+        try storage.save(transactions: [stub(hash: hash, timestamp: 999)], replaceOnConflict: false)
 
         let row = try XCTUnwrap(storage.unprocessedTransactions().first { $0.hash == hash })
         XCTAssertEqual(row.timestamp, 100) // untouched
         XCTAssertEqual(row.contractsRaw, contract) // not clobbered to nil
     }
 
-    func testFalseBranchInsertsWhenAbsent() {
-        let storage = makeStorage()
+    func testFalseBranchInsertsWhenAbsent() throws {
+        let storage = try makeStorage()
         let hash = h(0xC3)
-        storage.save(transactions: [stub(hash: hash, timestamp: 100)], replaceOnConflict: false)
-        XCTAssertNotNil(storage.unprocessedTransactions().first { $0.hash == hash })
+        try storage.save(transactions: [stub(hash: hash, timestamp: 100)], replaceOnConflict: false)
+        XCTAssertNotNil(try storage.unprocessedTransactions().first { $0.hash == hash })
     }
 
     // MARK: - helpers
 
-    private func makeStorage() -> TransactionStorage {
+    private func makeStorage() throws -> TransactionStorage {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return TransactionStorage(databaseDirectoryUrl: dir, databaseFileName: "test")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return try TransactionStorage(databaseDirectoryUrl: dir, databaseFileName: "test")
     }
 
     private func h(_ byte: UInt8) -> Data {

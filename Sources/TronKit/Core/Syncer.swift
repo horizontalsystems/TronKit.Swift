@@ -1,5 +1,6 @@
 import BigInt
 import HsExtensions
+import HsToolKit
 
 class Syncer {
     /// Mirrors EvmKit (Kit.onUpdate(lastBlockHeight:) → transactionSyncManager.sync()): a new block also triggers the
@@ -18,6 +19,9 @@ class Syncer {
     private let address: Address
     private let gaslessAccount: Bool
     private var syncing = false
+    /// Set until the balances are stored. Without it an unchanged height would report `.synced` after a failed account
+    /// sync. Initially true: a previous run may have saved the height and ended before the balances.
+    private var needsAccountSync = true
 
     @DistinctPublished private(set) var state: SyncState = .notSynced(error: Kit.SyncError.notStarted)
     @DistinctPublished private(set) var lastBlockHeight: Int = 0
@@ -31,7 +35,8 @@ class Syncer {
         historyProvider: IHistoryProvider?,
         storage: SyncerStorage,
         address: Address,
-        gaslessAccount: Bool
+        gaslessAccount: Bool,
+        logger: Logger? = nil
     ) {
         self.accountInfoManager = accountInfoManager
         self.chainParameterManager = chainParameterManager
@@ -44,7 +49,12 @@ class Syncer {
         self.gaslessAccount = gaslessAccount
 
         syncTimer.delegate = self
-        lastBlockHeight = storage.lastBlockHeight ?? 0
+
+        do {
+            lastBlockHeight = try storage.lastBlockHeight() ?? 0
+        } catch {
+            logger?.storageError(error, context: "read last block height")
+        }
     }
 
     private func syncChainParameters() {
@@ -54,11 +64,11 @@ class Syncer {
     }
 
     private func set(state: SyncState) {
-        self.state = state
-
         if case .syncing = state {} else {
             syncing = false
         }
+
+        self.state = state
     }
 }
 
@@ -93,91 +103,93 @@ extension Syncer: ISyncTimerDelegate {
     }
 
     func sync() {
-        Task(priority: .userInitiated) { [weak self, lastBlockHeight, rpcApiProvider, nodeApiProvider, historyProvider, address, storage] in
+        Task(priority: .userInitiated) { [weak self, rpcApiProvider, storage] in
             do {
                 guard let syncer = self, !syncer.syncing else { return }
                 syncer.syncing = true
 
                 let newLastBlockHeight = try await rpcApiProvider.fetch(rpc: BlockNumberJsonRpc())
+                try Task.checkCancellation()
 
-                guard newLastBlockHeight != lastBlockHeight else {
-                    self?.set(state: .synced)
+                guard newLastBlockHeight != syncer.lastBlockHeight || syncer.needsAccountSync else {
+                    syncer.set(state: .synced)
                     return
                 }
 
-                storage.save(lastBlockHeight: newLastBlockHeight)
-                self?.lastBlockHeight = newLastBlockHeight
+                try storage.save(lastBlockHeight: newLastBlockHeight)
+                syncer.lastBlockHeight = newLastBlockHeight
 
                 syncer.transactionSyncer?.sync()
 
-                if let historyProvider {
-                    do {
-                        try await syncer.syncAccountViaHistory(address: address.base58, historyProvider: historyProvider)
-                    } catch {
-                        try await syncer.syncAccountViaRpc(address: address.base58, rpcApiProvider: rpcApiProvider, nodeApiProvider: nodeApiProvider)
-                    }
-                } else {
-                    try await syncer.syncAccountViaRpc(address: address.base58, rpcApiProvider: rpcApiProvider, nodeApiProvider: nodeApiProvider)
-                }
+                syncer.needsAccountSync = true
+                try await syncer.syncAccount()
+                syncer.needsAccountSync = false
+
+                syncer.set(state: .synced)
             } catch {
                 self?.set(state: .notSynced(error: error))
             }
         }.store(in: &tasks)
     }
 
-    /// Fetch TRX + all TRC20 balances via history provider (single call).
-    /// Also ensures watched tokens with zero balance are explicitly stored.
-    private func syncAccountViaHistory(address: String, historyProvider: IHistoryProvider) async throws {
-        do {
-            let response = try await historyProvider.fetchAccountInfo(address: address)
-            accountInfoManager.handle(accountInfoResponse: response)
+    /// Fetch TRX + all TRC20 balances via history provider (single call), falling back to RPC when the fetch fails.
+    /// A storage error is thrown, not answered by the fallback.
+    private func syncAccount() async throws {
+        guard let historyProvider else {
+            return try await syncAccountViaRpc()
+        }
 
-            // fetchAccountInfo only returns non-zero balances. For watched tokens absent
-            // from the response, explicitly store 0 so they appear in the UI.
-            for contractAddress in accountInfoManager.trc20AddressesToSync() {
-                if response.trc20[contractAddress] == nil {
-                    accountInfoManager.handle(trc20Balance: .zero, contractAddress: contractAddress)
-                }
-            }
+        let response: AccountInfoResponse
+
+        do {
+            response = try await historyProvider.fetchAccountInfo(address: address.base58)
         } catch TronGridProvider.RequestError.failedToFetchAccountInfo {
+            try Task.checkCancellation()
             accountInfoManager.handleInactiveAccount()
             // Gasless accounts may receive TRC20 before the account is created on-chain.
             // History endpoint refused, fall back to direct balanceOf RPC for watched tokens.
             if gaslessAccount {
-                await syncWatchedTrc20BalancesViaRpc(rpcApiProvider: rpcApiProvider)
+                try await syncWatchedTrc20BalancesViaRpc()
             }
+            return
+        } catch {
+            try Task.checkCancellation()
+            return try await syncAccountViaRpc()
         }
-        set(state: .synced)
+
+        try Task.checkCancellation()
+        try accountInfoManager.handle(accountInfoResponse: response)
     }
 
     /// Fetch TRX balance via node API + TRC20 balances via balanceOf RPC calls.
     /// Covers both previously seen tokens and manually watched tokens.
-    private func syncAccountViaRpc(address: String, rpcApiProvider: IRpcApiProvider, nodeApiProvider: INodeApiProvider) async throws {
-        let account = try await nodeApiProvider.fetchAccount(address: address)
+    private func syncAccountViaRpc() async throws {
+        let account = try await nodeApiProvider.fetchAccount(address: address.base58)
+        try Task.checkCancellation()
 
         if let account {
-            accountInfoManager.handle(trxBalance: account.balance)
+            try accountInfoManager.handle(trxBalance: account.balance)
         } else {
             accountInfoManager.handleInactiveAccount()
             // Gasless accounts may have TRC20 balances even when the native account is missing.
             if !gaslessAccount {
-                set(state: .synced)
                 return
             }
         }
 
-        await syncWatchedTrc20BalancesViaRpc(rpcApiProvider: rpcApiProvider)
-
-        set(state: .synced)
+        try await syncWatchedTrc20BalancesViaRpc()
     }
 
-    private func syncWatchedTrc20BalancesViaRpc(rpcApiProvider: IRpcApiProvider) async {
-        for contractAddress in accountInfoManager.trc20AddressesToSync() {
+    private func syncWatchedTrc20BalancesViaRpc() async throws {
+        for contractAddress in try accountInfoManager.trc20AddressesToSync() {
             let methodData = BalanceOfMethod(owner: address).encodedABI()
             let callRpc = CallJsonRpc(contractAddress: contractAddress, data: methodData)
 
-            if let response = try? await rpcApiProvider.fetch(rpc: callRpc), response.count >= 32 {
-                accountInfoManager.handle(trc20Balance: BigUInt(response[0 ... 31]), contractAddress: contractAddress)
+            let response = try? await rpcApiProvider.fetch(rpc: callRpc)
+            try Task.checkCancellation()
+
+            if let response, response.count >= 32 {
+                try accountInfoManager.handle(trc20Balance: BigUInt(response[0 ... 31]), contractAddress: contractAddress)
             }
         }
     }

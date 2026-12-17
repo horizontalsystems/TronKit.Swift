@@ -34,12 +34,12 @@ public class InternalTransaction: Record {
     }
 
     required init(row: Row) throws {
-        transactionHash = row[Columns.transactionHash]
-        timestamp = row[Columns.timestamp]
-        from = row[Columns.from]
-        to = row[Columns.to]
-        value = row[Columns.value]
-        internalTxId = row[Columns.internalTxId]
+        transactionHash = try row.required(Columns.transactionHash)
+        timestamp = try row.required(Columns.timestamp)
+        from = try row.required(Columns.from)
+        to = try row.required(Columns.to)
+        value = try row.required(Columns.value)
+        internalTxId = try row.required(Columns.internalTxId)
 
         try super.init(row: row)
     }

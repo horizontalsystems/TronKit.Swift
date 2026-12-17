@@ -22,8 +22,8 @@ class Balance: Record {
     }
 
     required init(row: Row) throws {
-        id = row[Columns.id]
-        balance = row[Columns.balance]
+        id = try row.required(Columns.id)
+        balance = try row.required(Columns.balance)
 
         try super.init(row: row)
     }

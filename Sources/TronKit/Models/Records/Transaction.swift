@@ -105,19 +105,19 @@ public class Transaction: Record {
     }
 
     required init(row: Row) throws {
-        hash = row[Columns.hash]
-        timestamp = row[Columns.timestamp]
-        isFailed = row[Columns.isFailed]
-        blockNumber = row[Columns.blockNumber]
-        confirmed = row[Columns.confirmed]
-        processed = row[Columns.processed]
-        fee = row[Columns.fee]
-        netUsage = row[Columns.netUsage]
-        netFee = row[Columns.netFee]
-        energyUsage = row[Columns.energyUsage]
-        energyFee = row[Columns.energyFee]
-        energyUsageTotal = row[Columns.energyUsageTotal]
-        contractsRaw = row[Columns.contractsRaw]
+        hash = try row.required(Columns.hash)
+        timestamp = try row.required(Columns.timestamp)
+        isFailed = try row.required(Columns.isFailed)
+        blockNumber = try row.optional(Columns.blockNumber)
+        confirmed = try row.optional(Columns.confirmed) ?? false
+        processed = try row.required(Columns.processed)
+        fee = try row.optional(Columns.fee)
+        netUsage = try row.optional(Columns.netUsage)
+        netFee = try row.optional(Columns.netFee)
+        energyUsage = try row.optional(Columns.energyUsage)
+        energyFee = try row.optional(Columns.energyFee)
+        energyUsageTotal = try row.optional(Columns.energyUsageTotal)
+        contractsRaw = try row.optional(Columns.contractsRaw)
 
         try super.init(row: row)
     }

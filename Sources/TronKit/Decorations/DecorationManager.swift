@@ -11,14 +11,14 @@ class DecorationManager {
         self.storage = storage
     }
 
-    private func internalTransactionsMap(transactions: [Transaction]) -> [Data: [InternalTransaction]] {
+    private func internalTransactionsMap(transactions: [Transaction]) throws -> [Data: [InternalTransaction]] {
         let internalTransactions: [InternalTransaction]
 
         if transactions.count > 100 {
-            internalTransactions = storage.internalTransactions()
+            internalTransactions = try storage.internalTransactions()
         } else {
             let hashes = transactions.map(\.hash)
-            internalTransactions = storage.internalTransactions(hashes: hashes)
+            internalTransactions = try storage.internalTransactions(hashes: hashes)
         }
 
         var map = [Data: [InternalTransaction]]()
@@ -30,14 +30,14 @@ class DecorationManager {
         return map
     }
 
-    private func eventsMap(transactions: [Transaction]) -> [Data: [Event]] {
+    private func eventsMap(transactions: [Transaction]) throws -> [Data: [Event]] {
         let trc20Records: [Trc20EventRecord]
 
         if transactions.count > 100 {
-            trc20Records = storage.trc20Events()
+            trc20Records = try storage.trc20Events()
         } else {
             let hashes = transactions.map(\.hash)
-            trc20Records = storage.trc20Events(hashes: hashes)
+            trc20Records = try storage.trc20Events(hashes: hashes)
         }
 
         var map = [Data: [Event]]()
@@ -95,9 +95,9 @@ extension DecorationManager {
         return NativeTransactionDecoration(contract: contract)
     }
 
-    func decorate(transactions: [Transaction]) -> [FullTransaction] {
-        let internalTransactionsMap = internalTransactionsMap(transactions: transactions)
-        let eventsMap = eventsMap(transactions: transactions)
+    func decorate(transactions: [Transaction]) throws -> [FullTransaction] {
+        let internalTransactionsMap = try internalTransactionsMap(transactions: transactions)
+        let eventsMap = try eventsMap(transactions: transactions)
 
         return transactions.map { transaction in
             let decoration = decoration(

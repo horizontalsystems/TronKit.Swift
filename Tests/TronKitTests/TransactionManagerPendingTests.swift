@@ -7,7 +7,7 @@ final class TransactionManagerPendingTests: XCTestCase {
     // MARK: - handle(pendingHash:) inject-once guard
 
     func testInjectPending_insertsPendingRow() throws {
-        let (manager, storage) = makeManager()
+        let (manager, storage) = try makeManager()
         let hash = Data([0xA1])
         manager.handle(pendingHash: hash, timestamp: 100, contractsMap: [[String: Any]]())
         let row = try XCTUnwrap(storage.transaction(hash: hash))
@@ -16,7 +16,7 @@ final class TransactionManagerPendingTests: XCTestCase {
     }
 
     func testInjectPending_secondInjectDoesNotOverwrite() throws {
-        let (manager, storage) = makeManager()
+        let (manager, storage) = try makeManager()
         let hash = Data([0xA2])
         manager.handle(pendingHash: hash, timestamp: 100, contractsMap: [[String: Any]]())
         manager.handle(pendingHash: hash, timestamp: 999, contractsMap: [[String: Any]]())
@@ -25,20 +25,33 @@ final class TransactionManagerPendingTests: XCTestCase {
     }
 
     func testInjectPending_doesNotDowngradeConfirmed() throws {
-        let (manager, storage) = makeManager()
+        let (manager, storage) = try makeManager()
         let hash = Data([0xA3])
-        storage.save(transactions: [confirmed(hash: hash)], replaceOnConflict: true)
+        try storage.save(transactions: [confirmed(hash: hash)], replaceOnConflict: true)
         manager.handle(pendingHash: hash, timestamp: 999, contractsMap: [[String: Any]]())
         let row = try XCTUnwrap(storage.transaction(hash: hash))
         XCTAssertTrue(row.confirmed) // guard: confirmed row never downgraded to pending
     }
 
+    func testInjectPending_existenceReadFails_doesNotOverwriteConfirmed() throws {
+        let database = try TestDatabase()
+        let (manager, storage) = try makeManager(database: database)
+        let hash = Data([0xA4])
+        try storage.save(transactions: [confirmed(hash: hash)], replaceOnConflict: true)
+        try database.execute("UPDATE transactions SET timestamp = 'not a number'")
+        XCTAssertThrowsError(try storage.transaction(hash: hash))
+
+        manager.handle(pendingHash: hash, timestamp: 999, contractsMap: [[String: Any]]())
+
+        XCTAssertEqual(try database.int("SELECT COUNT(*) FROM transactions WHERE confirmed = 1 AND timestamp = 'not a number'"), 1)
+    }
+
     // MARK: - markFailed (fail-flip)
 
     func testMarkFailed_flipsPendingToFailed() throws {
-        let (manager, storage) = makeManager()
+        let (manager, storage) = try makeManager()
         let hash = Data([0xB1])
-        storage.save(transactions: [pending(hash: hash)], replaceOnConflict: true)
+        try storage.save(transactions: [pending(hash: hash)], replaceOnConflict: true)
         manager.markFailed(hash: hash)
         let row = try XCTUnwrap(storage.transaction(hash: hash))
         XCTAssertTrue(row.isFailed)
@@ -46,9 +59,9 @@ final class TransactionManagerPendingTests: XCTestCase {
     }
 
     func testMarkFailed_noOpOnConfirmed() throws {
-        let (manager, storage) = makeManager()
+        let (manager, storage) = try makeManager()
         let hash = Data([0xB2])
-        storage.save(transactions: [confirmed(hash: hash)], replaceOnConflict: true)
+        try storage.save(transactions: [confirmed(hash: hash)], replaceOnConflict: true)
         manager.markFailed(hash: hash)
         let row = try XCTUnwrap(storage.transaction(hash: hash))
         XCTAssertFalse(row.isFailed) // never override a real confirm
@@ -56,11 +69,10 @@ final class TransactionManagerPendingTests: XCTestCase {
 
     // MARK: - helpers
 
-    private func makeManager() -> (TransactionManager, TransactionStorage) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let storage = TransactionStorage(databaseDirectoryUrl: dir, databaseFileName: "test")
-        let address = try! Address(address: "TC54MPJhefAw3De5KLHzox4rNwvTNHfAvP")
+    private func makeManager(database: TestDatabase? = nil) throws -> (TransactionManager, TransactionStorage) {
+        let database = try database ?? TestDatabase()
+        let storage = try TransactionStorage(databaseDirectoryUrl: database.directory, databaseFileName: database.fileName)
+        let address = try Address(address: "TC54MPJhefAw3De5KLHzox4rNwvTNHfAvP")
         let decorationManager = DecorationManager(userAddress: address, storage: storage)
         let manager = TransactionManager(userAddress: address, storage: storage, decorationManager: decorationManager)
         return (manager, storage)

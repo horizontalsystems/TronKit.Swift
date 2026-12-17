@@ -20,7 +20,7 @@ class LastBlockHeight: Record {
     }
 
     required init(row: Row) throws {
-        height = row[Columns.height]
+        height = try row.optional(Columns.height)
 
         try super.init(row: row)
     }

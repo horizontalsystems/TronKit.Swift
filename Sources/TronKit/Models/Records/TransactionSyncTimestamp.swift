@@ -21,8 +21,8 @@ class TransactionSyncTimestamp: Record {
     }
 
     required init(row: Row) throws {
-        apiPath = row[Columns.apiPath]
-        lastTransactionTimestamp = row[Columns.lastTransactionTimestamp]
+        apiPath = try row.required(Columns.apiPath)
+        lastTransactionTimestamp = try row.required(Columns.lastTransactionTimestamp)
 
         try super.init(row: row)
     }

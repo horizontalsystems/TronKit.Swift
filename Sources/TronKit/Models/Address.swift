@@ -83,7 +83,7 @@ extension Address: DatabaseValueConvertible {
     public static func fromDatabaseValue(_ dbValue: DatabaseValue) -> Address? {
         switch dbValue.storage {
         case let .blob(data):
-            return try! Address(raw: data)
+            return try? Address(raw: data)
         default:
             return nil
         }
