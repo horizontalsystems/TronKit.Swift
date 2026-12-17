@@ -16,6 +16,7 @@ class TransactionSyncer {
     // Guards the state and the fields below. `generation` tells the current run from a cancelled one that is still ending.
     private let lock: NSLock
     private let statePublished: LockedPublished<SyncState>
+    private var isActive = false // between `activate` and stop/cancel; no sync starts outside of it
     private var syncTask: AnyTask?
     private var generation = 0
 
@@ -64,9 +65,10 @@ class TransactionSyncer {
         withExtendedLifetime(task) {}
     }
 
-    /// Cancels the current run and frees the slot, so that a new run can start at once
-    private func cancelSync(state: SyncState?) {
+    /// Cancels the current run and lets no new one start until the next `activate`
+    private func deactivate(state: SyncState?) {
         lock.lock()
+        isActive = false
         generation += 1
         let task = syncTask
         syncTask = nil
@@ -95,11 +97,18 @@ extension TransactionSyncer {
         statePublished.publisher
     }
 
+    /// Separate from `sync`, so that a stop made in between, also from a subscriber, is respected
+    func activate() {
+        lock.lock()
+        defer { lock.unlock() }
+        isActive = true
+    }
+
     func sync() {
         lock.lock()
         defer { lock.unlock() }
 
-        guard syncTask == nil else {
+        guard isActive, syncTask == nil else {
             return
         }
 
@@ -188,12 +197,12 @@ extension TransactionSyncer {
     }
 
     func stop() {
-        cancelSync(state: .notSynced(error: Kit.SyncError.notStarted))
+        deactivate(state: .notSynced(error: Kit.SyncError.notStarted))
     }
 
     /// Stops without publishing a state
     func cancel() {
-        cancelSync(state: nil)
+        deactivate(state: nil)
     }
 }
 

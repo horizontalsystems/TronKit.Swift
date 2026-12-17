@@ -18,6 +18,7 @@ class SyncTimer {
     // Guards the state and the fields below
     private let lock: NSLock
     private let statePublished: LockedPublished<State>
+    private var isReachable: Bool? // the last known value
     private var isStarted = false
     private var isRunning = false // started and reachable
     private var timer: Timer?
@@ -42,6 +43,12 @@ class SyncTimer {
                 self?.handleUpdate(reachable: reachable)
             }
             .store(in: &cancellables)
+
+        // Read after subscribing, so that no change is missed; a value already received is newer
+        let reachable = reachabilityManager.isReachable
+        lock.lock()
+        isReachable = isReachable ?? reachable
+        lock.unlock()
     }
 
     deinit {
@@ -112,18 +119,25 @@ class SyncTimer {
 
     private func handleUpdate(reachable: Bool) {
         lock.lock()
+        isReachable = reachable
 
         guard isStarted else {
             lock.unlock()
             return
         }
 
-        isRunning = reachable
-        statePublished.stage(reachable ? .ready : .notReady(error: Kit.SyncError.noNetworkConnection))
+        stageReachability()
         lock.unlock()
 
         statePublished.publishStaged()
         scheduleTimerUpdate()
+    }
+
+    /// The caller holds the lock, and calls `publishStaged` and `scheduleTimerUpdate` after releasing it
+    private func stageReachability() {
+        let reachable = isReachable ?? false
+        isRunning = reachable
+        statePublished.stage(reachable ? .ready : .notReady(error: Kit.SyncError.noNetworkConnection))
     }
 }
 
@@ -135,9 +149,11 @@ extension SyncTimer {
     func start() {
         lock.lock()
         isStarted = true
+        stageReachability()
         lock.unlock()
 
-        handleUpdate(reachable: reachabilityManager.isReachable)
+        statePublished.publishStaged()
+        scheduleTimerUpdate()
     }
 
     func stop() {

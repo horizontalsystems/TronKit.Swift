@@ -22,8 +22,11 @@ class Syncer {
     // Guards the state and the fields below. `generation` tells the current run from a cancelled one that is still ending.
     private let lock: NSLock
     private let statePublished: LockedPublished<SyncState>
+    private var isActive = false // between `activate` and stop/cancel; no sync starts outside of it
     private var syncTask: AnyTask?
     private var generation = 0
+    private var chainParameterTask: Task<Void, Never>?
+    private var chainParameterGeneration = 0
     /// Set until the balances are stored. Without it an unchanged height would report `.synced` after a failed account
     /// sync. Initially true: a previous run may have saved the height and ended before the balances.
     private var needsAccountSync = true
@@ -67,8 +70,27 @@ class Syncer {
     }
 
     private func syncChainParameters() {
-        Task(priority: .userInitiated) { [chainParameterManager] in
-            try await chainParameterManager.sync()
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard isActive, chainParameterTask == nil else {
+            return
+        }
+
+        chainParameterGeneration += 1
+        let generation = chainParameterGeneration
+        chainParameterTask = Task(priority: .userInitiated) { [weak self, chainParameterManager] in
+            try? await chainParameterManager.sync()
+            self?.finishChainParameters(generation: generation)
+        }
+    }
+
+    private func finishChainParameters(generation: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if generation == chainParameterGeneration {
+            chainParameterTask = nil
         }
     }
 
@@ -92,9 +114,26 @@ class Syncer {
     }
 
     /// Cancels the current run and frees the slot, so that a new run can start at once
-    private func cancelSync(state: SyncState?) {
+    private func cancelSync(state: SyncState) {
         lock.lock()
         generation += 1
+        let task = syncTask
+        syncTask = nil
+        statePublished.stage(state)
+        lock.unlock()
+
+        task?.cancel()
+        statePublished.publishStaged()
+    }
+
+    /// Cancels the current run and the chain parameters, and lets nothing new start until the next `activate`
+    private func deactivate(state: SyncState?) {
+        lock.lock()
+        isActive = false
+        generation += 1
+        chainParameterGeneration += 1
+        let chainParameterTask = chainParameterTask
+        self.chainParameterTask = nil
         let task = syncTask
         syncTask = nil
         if let state {
@@ -102,6 +141,7 @@ class Syncer {
         }
         lock.unlock()
 
+        chainParameterTask?.cancel()
         task?.cancel()
         statePublished.publishStaged()
     }
@@ -146,23 +186,32 @@ extension Syncer {
         lastBlockHeightPublished.publisher
     }
 
+    func activate() {
+        lock.lock()
+        defer { lock.unlock() }
+        isActive = true
+    }
+
     func start() {
+        activate()
         syncChainParameters()
         syncTimer.start()
     }
 
     func stop() {
+        deactivate(state: .notSynced(error: Kit.SyncError.notStarted))
         syncTimer.stop()
-        cancelSync(state: .notSynced(error: Kit.SyncError.notStarted))
     }
 
     /// Stops without publishing a state
     func cancel() {
+        deactivate(state: nil)
         syncTimer.cancel()
-        cancelSync(state: nil)
     }
 
     func refresh() {
+        activate()
+
         switch syncTimer.state {
         case .ready: sync()
         case .notReady: syncTimer.start()
@@ -174,7 +223,14 @@ extension Syncer: ISyncTimerDelegate {
     func didUpdate(state: SyncTimer.State) {
         switch state {
         case .ready:
-            statePublished.set(.syncing(progress: nil))
+            lock.lock()
+            if isActive {
+                statePublished.stage(.syncing(progress: nil))
+            }
+            lock.unlock()
+
+            statePublished.publishStaged()
+            // A subscriber may have stopped the kit on `.syncing`; then this does nothing
             sync()
         case let .notReady(error):
             cancelSync(state: .notSynced(error: error))
@@ -185,7 +241,7 @@ extension Syncer: ISyncTimerDelegate {
         lock.lock()
         defer { lock.unlock() }
 
-        guard syncTask == nil else {
+        guard isActive, syncTask == nil else {
             return
         }
 
@@ -212,6 +268,8 @@ extension Syncer: ISyncTimerDelegate {
             try storage.save(lastBlockHeight: newLastBlockHeight)
             try Task.checkCancellation()
             lastBlockHeightPublished.set(newLastBlockHeight)
+            // A subscriber may have stopped the kit
+            try Task.checkCancellation()
 
             transactionSyncer?.sync()
 

@@ -221,6 +221,8 @@ public extension Kit {
     }
 
     func start() {
+        // Before the first published state, whose subscriber may call `stop`; the plain `sync` below respects it
+        transactionSyncer?.activate()
         syncer.start()
         transactionSyncer?.sync()
     }
@@ -231,6 +233,7 @@ public extension Kit {
     }
 
     func refresh() {
+        transactionSyncer?.activate()
         syncer.refresh()
         transactionSyncer?.sync()
     }

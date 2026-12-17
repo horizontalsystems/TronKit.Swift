@@ -45,6 +45,7 @@ extension ChainParameterManager {
     func sync() async throws {
         let parameters = try await nodeApiProvider.fetchChainParameters()
         for parameter in parameters {
+            try Task.checkCancellation()
             try storage.saveChainParameter(key: parameter.key, value: parameter.value)
         }
     }
