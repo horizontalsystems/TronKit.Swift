@@ -89,6 +89,58 @@ final class SyncStorageFailureTests: XCTestCase {
         XCTAssertEqual(incoming.map(\.transaction.hash), [FakeHistoryProvider.trc20Hash])
     }
 
+    func testRepeatedCursorEndsPaging() throws {
+        try assertPagingEnds(pageCount: 2) { _ in "cursor" }
+    }
+
+    func testEverChangingCursorsOfUnparseablePagesEndPaging() throws {
+        try assertPagingEnds(pageCount: TransactionSyncer.maxPageCount) { "cursor-\($0)" }
+    }
+
+    func testTransferArrivingAfterItsTransactionWasProcessedIsTaggedAndPublishedOnce() throws {
+        let context = try TransactionContext()
+        let manager = context.transactionManager
+        let transfer = try FakeHistoryProvider(timestamp: Self.timestamp).transfer
+        var published = [[Data]]()
+        manager.fullTransactionsPublisher.sink { published.append($0.0.map(\.transaction.hash)) }.store(in: &cancellables)
+
+        func incoming(_ tagProtocol: TransactionTag.TagProtocol) throws -> [Data] {
+            try manager.loadFullTransactions(
+                tagQueries: [TransactionTagQuery(type: .incoming, protocol: tagProtocol, address: nil)], hash: nil, descending: true, limit: nil
+            ).map(\.transaction.hash)
+        }
+
+        try manager.save(transactionResponses: [.fake(hash: transfer.transactionId, timestamp: Self.timestamp)])
+        try manager.process(initial: false)
+        XCTAssertEqual(published.count, 1)
+        XCTAssertEqual(try incoming(.eip20), [])
+
+        // The second pass is a refetch
+        for _ in 0 ..< 2 {
+            try manager.save(trc20TransferResponses: [transfer])
+            try manager.process(initial: false)
+            XCTAssertEqual(published.count, 2)
+            XCTAssertEqual(try incoming(.eip20), [transfer.transactionId])
+        }
+
+        let internalTransaction = try InternalTransactionResponse(JSON: [
+            "internal_tx_id": "internal", "tx_id": transfer.transactionId.hs.hex, "block_timestamp": Self.timestamp,
+            "from_address": transfer.from.hex, "to_address": transfer.to.hex,
+            "data": ["note": "", "rejected": false, "call_value": ["_": 1]] as [String: Any],
+        ])
+
+        for _ in 0 ..< 2 {
+            try manager.save(transactionResponses: [internalTransaction])
+            try manager.process(initial: false)
+            XCTAssertEqual(published.count, 3)
+            XCTAssertEqual(try incoming(.native), [transfer.transactionId])
+            // Its tag is stored twice now
+            XCTAssertEqual(try incoming(.eip20), [transfer.transactionId])
+        }
+
+        XCTAssertEqual(published, Array(repeating: [transfer.transactionId], count: 3))
+    }
+
     // MARK: - Balances
 
     func testFailedBalanceSavePublishesNothingAndIsRetriedAtTheSameHeight() throws {
@@ -129,6 +181,21 @@ final class SyncStorageFailureTests: XCTestCase {
 
     // MARK: - helpers
 
+    /// Both lists end after `pageCount` pages, and the run goes on to process the one transaction received
+    private func assertPagingEnds(pageCount: Int, nextCursor: @escaping (Int) -> String, line: UInt = #line) throws {
+        let provider = UnparseablePagesProvider(timestamp: Self.timestamp, nextCursor: nextCursor)
+        let context = try TransactionContext(historyProvider: provider)
+        var published = [Data]()
+        context.transactionManager.fullTransactionsPublisher
+            .sink { published.append(contentsOf: $0.0.map(\.transaction.hash)) }
+            .store(in: &cancellables)
+
+        XCTAssertTrue(sync(context.syncer).synced, line: line)
+        XCTAssertEqual(provider.trc20PageCount, pageCount, line: line)
+        XCTAssertEqual(provider.transactionPageCount, pageCount, line: line)
+        XCTAssertEqual(published, [FakeHistoryProvider.transactionHash], line: line)
+    }
+
     private func sync(_ syncer: TransactionSyncer) -> SyncState {
         syncer.activate()
         return finalState(publisher: syncer.statePublisher, sync: syncer.sync)
@@ -163,11 +230,11 @@ private struct TransactionContext {
     let transactionManager: TransactionManager
     let syncer: TransactionSyncer
 
-    init() throws {
-        try self.init(database: TestDatabase(), syncerDatabase: TestDatabase())
+    init(historyProvider: IHistoryProvider? = nil) throws {
+        try self.init(database: TestDatabase(), syncerDatabase: TestDatabase(), historyProvider: historyProvider)
     }
 
-    init(database: TestDatabase, syncerDatabase: TestDatabase) throws {
+    init(database: TestDatabase, syncerDatabase: TestDatabase, historyProvider: IHistoryProvider? = nil) throws {
         let address = try FakeHistoryProvider.userAddress()
         self.database = database
         self.syncerDatabase = syncerDatabase
@@ -179,7 +246,7 @@ private struct TransactionContext {
             decorationManager: DecorationManager(userAddress: address, storage: transactionStorage)
         )
         syncer = try TransactionSyncer(
-            historyProvider: FakeHistoryProvider(timestamp: 1_700_000_000_000),
+            historyProvider: historyProvider ?? FakeHistoryProvider(timestamp: 1_700_000_000_000),
             transactionManager: transactionManager,
             storage: syncerStorage,
             address: address
@@ -222,16 +289,50 @@ private struct FakeHistoryProvider: IHistoryProvider {
             return ([], nil)
         }
 
-        let transaction = TransactionResponse(
-            txId: Self.transactionHash, blockTimestamp: timestamp, blockNumber: 1, ret: [],
-            netUsage: 0, netFee: 0, energyUsage: 0, energyFee: 0, energyUsageTotal: 0, contractsMap: nil
-        )
-
-        return ([transaction], nil)
+        return ([.fake(hash: Self.transactionHash, timestamp: timestamp)], nil)
     }
 
     func fetchTrc20Transactions(address _: String, minTimestamp: Int, cursor _: String?) async throws -> ([Trc20TransactionResponse], nextCursor: String?) {
         (minTimestamp <= timestamp ? [transfer] : [], nil)
+    }
+}
+
+/// Pages without a parsed item and always with a next cursor; only the first page of transactions has one
+private final class UnparseablePagesProvider: IHistoryProvider {
+    private struct UnexpectedCall: Error {}
+
+    private let timestamp: Int
+    private let nextCursor: (Int) -> String
+    private(set) var trc20PageCount = 0
+    private(set) var transactionPageCount = 0
+
+    init(timestamp: Int, nextCursor: @escaping (Int) -> String) {
+        self.timestamp = timestamp
+        self.nextCursor = nextCursor
+    }
+
+    func fetchAccountInfo(address _: String) async throws -> AccountInfoResponse {
+        throw UnexpectedCall()
+    }
+
+    func fetchTransactions(address _: String, minTimestamp _: Int, cursor: String?) async throws -> ([ITransactionResponse], nextCursor: String?) {
+        transactionPageCount += 1
+        let transactions: [ITransactionResponse] = cursor == nil ? [.fake(hash: FakeHistoryProvider.transactionHash, timestamp: timestamp)] : []
+        return (transactions, nextCursor(transactionPageCount))
+    }
+
+    func fetchTrc20Transactions(address _: String, minTimestamp _: Int, cursor _: String?) async throws -> ([Trc20TransactionResponse], nextCursor: String?) {
+        trc20PageCount += 1
+        return ([], nextCursor(trc20PageCount))
+    }
+}
+
+private extension ITransactionResponse where Self == TransactionResponse {
+    static func fake(hash: Data, timestamp: Int) -> TransactionResponse {
+        TransactionResponse(
+            txId: hash, blockTimestamp: timestamp, blockNumber: 1, ret: [],
+            netUsage: 0, netFee: 0, energyUsage: 0, energyFee: 0, energyUsageTotal: 0, contractsMap: nil
+        )
     }
 }
 

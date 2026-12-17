@@ -4,6 +4,8 @@ import HsExtensions
 
 class TransactionSyncer {
     private static let maxTransactionCount = 1000
+    // Only parsed items count toward the cap above, so a server sending full pages of unparseable ones needs its own end
+    static let maxPageCount = 50
     private static let maxClockSkew = 24 * 60 * 60 * 1000
     private static let trc20Path = "trc20"
     private static let transactionsPath = "transactions"
@@ -140,6 +142,7 @@ extension TransactionSyncer {
 
         // Fetch TRC20 transfers
         var totalFetched = 0
+        var pageCount = 0
         var cursor: String? = nil
 
         repeat {
@@ -156,11 +159,13 @@ extension TransactionSyncer {
             }
 
             totalFetched += transactions.count
-            cursor = nextCursor
-        } while cursor != nil && totalFetched < Self.maxTransactionCount
+            pageCount += 1
+            cursor = nextCursor == cursor ? nil : nextCursor // a repeated cursor leads to the same page
+        } while cursor != nil && totalFetched < Self.maxTransactionCount && pageCount < Self.maxPageCount
 
         // Fetch regular transactions (separate cap)
         totalFetched = 0
+        pageCount = 0
         cursor = nil
 
         repeat {
@@ -177,8 +182,9 @@ extension TransactionSyncer {
             }
 
             totalFetched += transactions.count
-            cursor = nextCursor
-        } while cursor != nil && totalFetched < Self.maxTransactionCount
+            pageCount += 1
+            cursor = nextCursor == cursor ? nil : nextCursor // a repeated cursor leads to the same page
+        } while cursor != nil && totalFetched < Self.maxTransactionCount && pageCount < Self.maxPageCount
 
         try transactionManager.process(initial: initial)
 

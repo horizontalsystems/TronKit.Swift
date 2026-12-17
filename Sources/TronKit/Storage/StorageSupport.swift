@@ -27,6 +27,15 @@ struct DatabaseFailure: LocalizedError, CustomStringConvertible {
     var errorDescription: String? {
         description
     }
+
+    /// Runs `block`, replacing a database error thrown from it
+    static func wrapping<T>(_ block: () throws -> T) throws -> T {
+        do {
+            return try block()
+        } catch {
+            throw DatabaseFailure(error: error) ?? error
+        }
+    }
 }
 
 extension DatabasePool {

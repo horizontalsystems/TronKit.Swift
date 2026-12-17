@@ -224,6 +224,7 @@ extension TransactionStorage {
 
     /// Saves one page in one transaction: a stub saved without its transfers could be processed, and the transfers would
     /// never be tagged. A stub does not replace a stored row, unless it confirms an unconfirmed one.
+    /// A processed row that gets a new transfer or internal transaction is processed again, to be tagged and announced with it.
     func save(
         stubs: [Transaction] = [], transactions: [Transaction] = [],
         internalTransactions: [InternalTransaction] = [], trc20Transfers: [Trc20EventRecord] = []
@@ -242,7 +243,17 @@ extension TransactionStorage {
                 }
             }
 
+            var changedHashes = Set<Data>()
+
             for internalTransaction in internalTransactions {
+                // One already stored is replaced, but must not announce its transaction again
+                let alreadyExists = try InternalTransaction
+                    .filter(InternalTransaction.Columns.internalTxId == internalTransaction.internalTxId)
+                    .fetchCount(db) > 0
+                if !alreadyExists {
+                    changedHashes.insert(internalTransaction.transactionHash)
+                }
+
                 try internalTransaction.save(db)
             }
 
@@ -256,6 +267,13 @@ extension TransactionStorage {
                 for transfer in transfers {
                     try transfer.save(db)
                 }
+                changedHashes.insert(hash)
+            }
+
+            for hash in changedHashes {
+                try Transaction
+                    .filter(Transaction.Columns.hash == hash)
+                    .updateAll(db, [Transaction.Columns.processed.set(to: false)])
             }
 
             for transaction in transactions {
@@ -342,7 +360,7 @@ extension TransactionStorage {
     }
 
     /// Saves the tags and marks the transactions processed in one transaction. A row confirmed or failed since it was read
-    /// is left out, so that its newer version is processed next. Returns the hashes of the processed ones.
+    /// is left out, so that its newer version is processed next, and so is one processed by an overlapping call. Returns the hashes of the processed ones.
     func saveProcessed(_ items: [(transaction: Transaction, tags: [TransactionTagRecord])]) throws -> Set<Data> {
         try dbPool.write { db in
             var hashes = Set<Data>()
@@ -353,6 +371,7 @@ extension TransactionStorage {
                     .filter(Transaction.Columns.hash == item.transaction.hash)
                     .filter((Transaction.Columns.confirmed ?? false) == item.transaction.confirmed)
                     .filter(Transaction.Columns.isFailed == item.transaction.isFailed)
+                    .filter(Transaction.Columns.processed == false)
                     .updateAll(db, [Transaction.Columns.processed.set(to: true)])
 
                 guard count > 0 else {

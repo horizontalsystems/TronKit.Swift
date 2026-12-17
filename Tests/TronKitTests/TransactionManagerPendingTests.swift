@@ -85,6 +85,25 @@ final class TransactionManagerPendingTests: XCTestCase {
         XCTAssertFalse(row.isFailed) // never override a real confirm
     }
 
+    // MARK: - saveProcessed
+
+    func testSaveProcessed_secondCallForTheSameRowDoesNothing() throws {
+        let database = try TestDatabase()
+        let (_, storage) = try makeManager(database: database)
+        let hash = Data([0xD1])
+        try storage.save(transactions: [confirmed(hash: hash)])
+        let row = try XCTUnwrap(storage.transaction(hash: hash))
+
+        func saveProcessed() throws -> Set<Data> {
+            let tag = TransactionTagRecord(transactionHash: hash, tag: TransactionTag(type: .incoming, protocol: .native))
+            return try storage.saveProcessed([(transaction: row, tags: [tag])])
+        }
+
+        XCTAssertEqual(try saveProcessed(), [hash])
+        XCTAssertEqual(try saveProcessed(), [])
+        XCTAssertEqual(try database.int("SELECT COUNT(*) FROM transactionTag"), 1)
+    }
+
     // MARK: - helpers
 
     private func makeManager(database: TestDatabase? = nil) throws -> (TransactionManager, TransactionStorage) {

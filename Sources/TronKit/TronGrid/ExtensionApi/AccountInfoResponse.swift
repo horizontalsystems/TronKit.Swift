@@ -12,6 +12,11 @@ struct AccountInfoResponse: ImmutableMappable {
     }
 
     init(map: Map) throws {
+        // An account without TRX and tokens has only an address. A reply of another form would be stored as zero.
+        guard ["address", "balance", "trc20"].contains(where: { map.JSON[$0] != nil }) else {
+            throw MapError(key: "address", currentValue: nil, reason: "Not an account")
+        }
+
         balance = try Self.trxBalance(map.JSON["balance"])
 
         guard let trc20Balances = (map.JSON["trc20"] ?? []) as? [[String: Any]] else {

@@ -81,7 +81,10 @@ extension TronScanProvider: IHistoryProvider {
     func fetchAccountInfo(address: String) async throws -> AccountInfoResponse {
         let map = try await fetch(path: "account", parameters: ["address": address])
 
-        guard let tokenBalances = (map["trc20token_balances"] ?? []) as? [[String: Any]] else {
+        // A reply without both balances would be stored as zero
+        guard map["balance"] != nil || map["trc20token_balances"] != nil,
+              let tokenBalances = (map["trc20token_balances"] ?? []) as? [[String: Any]]
+        else {
             throw RequestError.invalidResponse
         }
 

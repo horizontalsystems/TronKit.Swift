@@ -11,6 +11,7 @@ protocol ISyncTimerDelegate: AnyObject {
 class SyncTimer {
     weak var delegate: ISyncTimerDelegate?
 
+    // Never read, but kept alive here: its publisher does not retain it
     private let reachabilityManager: ReachabilityManager
     private let syncInterval: TimeInterval
     private var cancellables = Set<AnyCancellable>()

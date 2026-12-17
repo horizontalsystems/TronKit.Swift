@@ -122,7 +122,9 @@ public extension Kit {
 
     /// Same as `transactions(...)`, but a storage error is thrown instead of returning an empty list
     func loadTransactions(tagQueries: [TransactionTagQuery], hash: Data? = nil, descending: Bool, limit: Int? = nil) throws -> [FullTransaction] {
-        try transactionManager.loadFullTransactions(tagQueries: tagQueries, hash: hash, descending: descending, limit: limit)
+        try DatabaseFailure.wrapping {
+            try transactionManager.loadFullTransactions(tagQueries: tagQueries, hash: hash, descending: descending, limit: limit)
+        }
     }
 
     func pendingTransactions() -> [FullTransaction] {
@@ -285,9 +287,15 @@ public extension Kit {
 
         let reachabilityManager = ReachabilityManager()
         let databaseDirectoryUrl = try dataDirectoryUrl()
-        let syncerStorage = try SyncerStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "syncer-state-storage-\(uniqueId)")
-        let accountInfoStorage = try AccountInfoStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "account-info-storage-\(uniqueId)")
-        let transactionStorage = try TransactionStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "transactions-storage-\(uniqueId)")
+        let syncerStorage = try DatabaseFailure.wrapping {
+            try SyncerStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "syncer-state-storage-\(uniqueId)")
+        }
+        let accountInfoStorage = try DatabaseFailure.wrapping {
+            try AccountInfoStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "account-info-storage-\(uniqueId)")
+        }
+        let transactionStorage = try DatabaseFailure.wrapping {
+            try TransactionStorage(databaseDirectoryUrl: databaseDirectoryUrl, databaseFileName: "transactions-storage-\(uniqueId)")
+        }
 
         let accountInfoManager = AccountInfoManager(storage: accountInfoStorage, logger: logger)
         let decorationManager = DecorationManager(userAddress: address, storage: transactionStorage)

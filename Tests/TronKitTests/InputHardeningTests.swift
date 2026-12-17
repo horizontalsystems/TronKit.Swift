@@ -76,6 +76,26 @@ final class InputHardeningTests: XCTestCase {
         XCTAssertEqual(account?.balance, 5)
     }
 
+    func testOnlyEmptyAccountReplyOfNodeIsInactive() async throws {
+        let node = try RpcNode(url: XCTUnwrap(URL(string: "https://node.example")))
+
+        func account(_ reply: [String: Any]) async throws -> NodeAccountResponse? {
+            let transport = FakeTransport([node.url: [.success(reply)]])
+            return try await TronNodeProvider(nodes: [node], transport: transport, health: RpcNodeHealth(now: Date.init)).fetchAccount(address: "address")
+        }
+
+        let inactive = try await account([:])
+        let withoutBalance = try await account(["address": "address", "create_time": 1])
+
+        XCTAssertNil(inactive)
+        XCTAssertEqual(withoutBalance?.balance, 0)
+
+        do {
+            _ = try await account(["address": "address", "balance": "5"])
+            XCTFail("a balance of a wrong type must throw")
+        } catch {}
+    }
+
     // MARK: - Fees
 
     func testEnergyFeeOverflowThrows() async throws {
