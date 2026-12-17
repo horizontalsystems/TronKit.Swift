@@ -169,6 +169,10 @@ extension TronNodeProvider: INodeApiProvider {
                 return nil
             }
 
+            guard balance >= 0 else {
+                throw RequestError.invalidResponse
+            }
+
             return NodeAccountResponse(balance: BigUInt(balance))
         }
     }

@@ -701,6 +701,10 @@ public struct UnknownContract: Contract {
     }
 
     public init(object: Any) throws {
+        guard JSONSerialization.isValidJSONObject(object) else {
+            throw EncodingError.invalidValue(object, .init(codingPath: [], debugDescription: "Not a JSON object"))
+        }
+
         data = try JSONSerialization.data(withJSONObject: object)
     }
 

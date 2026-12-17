@@ -22,7 +22,8 @@ public extension Signer {
     }
 
     static func instance(privateKey: Data) throws -> Signer {
-        Signer(privateKey: privateKey)
+        try validate(privateKey: privateKey)
+        return Signer(privateKey: privateKey)
     }
 
     static func address(seed: Data) throws -> Address {
@@ -30,6 +31,8 @@ public extension Signer {
     }
 
     static func address(privateKey: Data) throws -> Address {
+        try validate(privateKey: privateKey)
+
         let publicKey = Data(Crypto.publicKey(privateKey: privateKey, compressed: false).dropFirst())
         return try Address(raw: [0x41] + Data(Crypto.sha3(publicKey).suffix(20)))
     }
@@ -39,10 +42,7 @@ public extension Signer {
             throw PrivateKeyValidationError.invalidDataString
         }
 
-        guard data.count == 32 else {
-            throw PrivateKeyValidationError.invalidDataLength
-        }
-
+        try validate(privateKey: data)
         return data
     }
 
@@ -52,7 +52,20 @@ public extension Signer {
     }
 
     static func sign(hash: Data, privateKey: Data) throws -> Data {
-        try Crypto.ellipticSign(hash, privateKey: privateKey)
+        try validate(privateKey: privateKey)
+
+        guard hash.count == 32 else {
+            throw PrivateKeyValidationError.invalidDataLength
+        }
+
+        return try Crypto.ellipticSign(hash, privateKey: privateKey)
+    }
+
+    /// HsCryptoKit traps on a key of another length
+    private static func validate(privateKey: Data) throws {
+        guard privateKey.count == 32 else {
+            throw PrivateKeyValidationError.invalidDataLength
+        }
     }
 }
 

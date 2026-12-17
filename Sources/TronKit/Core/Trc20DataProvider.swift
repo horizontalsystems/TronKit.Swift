@@ -47,7 +47,7 @@ public enum Trc20DataProvider {
     public static func fetchDecimals(networkManager: NetworkManager, network: Network, apiKeys: [String], contractAddress: Address) async throws -> Int {
         let data = try await TronKit.Kit.call(networkManager: networkManager, network: network, contractAddress: contractAddress, data: DecimalsMethod().encodedABI(), apiKeys: apiKeys)
 
-        guard !data.isEmpty, let bigIntValue = BigUInt(data.prefix(32).hs.hex, radix: 16), let value = Int(bigIntValue.description) else {
+        guard !data.isEmpty, let bigIntValue = BigUInt(data.prefix(32).hs.hex, radix: 16), let value = Int(exactly: bigIntValue), value <= 255 else {
             throw TokenError.invalidHex
         }
 

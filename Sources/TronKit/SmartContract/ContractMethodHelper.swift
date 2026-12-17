@@ -47,53 +47,53 @@ public class ContractMethodHelper {
     }
 
     public class func decodeABI(inputArguments: Data, argumentTypes: [Any]) throws -> [Any] {
+        // A zero-based copy: the caller can pass a slice
+        let inputArguments = Data(inputArguments)
         var position = 0
         var parsedArguments = [Any]()
 
         for type in argumentTypes {
             switch type {
             case is BigUInt.Type:
-                let data = Data(inputArguments[position ..< position + 32])
-                parsedArguments.append(BigUInt(data))
+                try parsedArguments.append(BigUInt(slice(inputArguments, at: position, count: 32)))
                 position += 32
 
             case is [BigUInt].Type:
-                let arrayPosition = parseInt(data: inputArguments[position ..< position + 32])
-                let array: [BigUInt] = parseBigUInt(startPosition: arrayPosition, inputArguments: inputArguments)
+                let arrayPosition = try int(inputArguments, at: position)
+                let array = try parseWords(startPosition: arrayPosition, inputArguments: inputArguments).map { BigUInt($0) }
                 parsedArguments.append(array)
                 position += 32
 
             case is Address.Type:
-                let data = Data(inputArguments[position ..< position + 32])
-                try parsedArguments.append(Address(raw: data))
+                try parsedArguments.append(Address(raw: slice(inputArguments, at: position, count: 32)))
                 position += 32
 
             case is [Address].Type:
-                let arrayPosition = parseInt(data: inputArguments[position ..< position + 32])
-                let array: [Address] = try parseAddresses(startPosition: arrayPosition, inputArguments: inputArguments)
+                let arrayPosition = try int(inputArguments, at: position)
+                let array = try parseWords(startPosition: arrayPosition, inputArguments: inputArguments).map { try Address(raw: $0) }
                 parsedArguments.append(array)
                 position += 32
 
             case is Data.Type:
-                let dataPosition = parseInt(data: inputArguments[position ..< position + 32])
-                let data: Data = parseData(startPosition: dataPosition, inputArguments: inputArguments)
+                let dataPosition = try int(inputArguments, at: position)
+                let data: Data = try parseData(startPosition: dataPosition, inputArguments: inputArguments)
                 parsedArguments.append(data)
                 position += 32
 
             case is [Data].Type:
-                let dataPosition = parseInt(data: inputArguments[position ..< position + 32])
-                let data: [Data] = parseDataArray(startPosition: dataPosition, inputArguments: inputArguments)
+                let dataPosition = try int(inputArguments, at: position)
+                let data = try parseWords(startPosition: dataPosition, inputArguments: inputArguments)
                 parsedArguments.append(data)
                 position += 32
 
             case let object as DynamicStructParameter:
-                let argumentsPosition = parseInt(data: inputArguments[position ..< position + 32])
-                let data: [Any] = try decodeABI(inputArguments: Data(inputArguments[argumentsPosition ..< inputArguments.count]), argumentTypes: object.arguments)
+                let argumentsPosition = try int(inputArguments, at: position)
+                let data: [Any] = try decodeABI(inputArguments: suffix(inputArguments, from: argumentsPosition), argumentTypes: object.arguments)
                 parsedArguments.append(data)
                 position += 32
 
             case let object as StaticStructParameter:
-                let data: [Any] = try decodeABI(inputArguments: Data(inputArguments[position ..< inputArguments.count]), argumentTypes: object.arguments)
+                let data: [Any] = try decodeABI(inputArguments: suffix(inputArguments, from: position), argumentTypes: object.arguments)
                 parsedArguments.append(data)
                 position += 32 * object.arguments.count
 
@@ -105,55 +105,46 @@ public class ContractMethodHelper {
     }
 
     public static func methodId(signature: String) -> Data {
-        Crypto.sha3(signature.data(using: .ascii)!)[0 ... 3]
+        Crypto.sha3(Data(signature.utf8))[0 ... 3]
     }
 
-    private class func parseInt(data: Data) -> Int {
-        Data(data.reversed()).hs.to(type: Int.self)
-    }
-
-    private class func parseAddresses(startPosition: Int, inputArguments: Data) throws -> [Address] {
-        let arrayStartPosition = startPosition + 32
-        let size = parseInt(data: inputArguments[startPosition ..< arrayStartPosition])
-        var addresses = [Address]()
-
-        for i in 0 ..< size {
-            let addressData = Data(inputArguments[(arrayStartPosition + 32 * i) ..< (arrayStartPosition + 32 * (i + 1))])
-            try addresses.append(Address(raw: addressData))
+    /// A zero-based copy of `count` bytes; throws when the range is outside the data
+    private static func slice(_ data: Data, at position: Int, count: Int) throws -> Data {
+        guard position >= 0, count >= 0, position <= data.count, count <= data.count - position else {
+            throw ContractMethodFactories.DecodeError.invalidABI
         }
 
-        return addresses
+        return Data(data.dropFirst(position).prefix(count))
     }
 
-    private class func parseBigUInt(startPosition: Int, inputArguments: Data) -> [BigUInt] {
-        let arrayStartPosition = startPosition + 32
-        let size = parseInt(data: inputArguments[startPosition ..< arrayStartPosition])
-        var bigUInts = [BigUInt]()
+    private static func suffix(_ data: Data, from position: Int) throws -> Data {
+        try slice(data, at: position, count: data.count - position)
+    }
 
-        for i in 0 ..< size {
-            let bigUIntData = Data(inputArguments[(arrayStartPosition + 32 * i) ..< (arrayStartPosition + 32 * (i + 1))])
-            bigUInts.append(BigUInt(bigUIntData))
+    /// The 32-byte word at `position`; throws when it does not fit `Int`
+    private static func int(_ data: Data, at position: Int) throws -> Int {
+        guard let value = try Int(exactly: BigUInt(slice(data, at: position, count: 32))) else {
+            throw ContractMethodFactories.DecodeError.invalidABI
         }
 
-        return bigUInts
+        return value
     }
 
-    private class func parseData(startPosition: Int, inputArguments: Data) -> Data {
-        let dataStartPosition = startPosition + 32
-        let size = parseInt(data: inputArguments[startPosition ..< dataStartPosition])
-        return Data(inputArguments[dataStartPosition ..< (dataStartPosition + size)])
-    }
+    /// The 32-byte elements of the array whose length word is at `position`
+    private static func parseWords(startPosition position: Int, inputArguments data: Data) throws -> [Data] {
+        let size = try int(data, at: position)
+        let start = position + 32
 
-    private class func parseDataArray(startPosition: Int, inputArguments: Data) -> [Data] {
-        let arrayStartPosition = startPosition + 32
-        let size = parseInt(data: inputArguments[startPosition ..< arrayStartPosition])
-        var dataArray = [Data]()
-
-        for i in 0 ..< size {
-            dataArray.append(Data(inputArguments[(arrayStartPosition + 32 * i) ..< (arrayStartPosition + 32 * (i + 1))]))
+        guard size <= (data.count - start) / 32 else {
+            throw ContractMethodFactories.DecodeError.invalidABI
         }
 
-        return dataArray
+        return try (0 ..< size).map { try slice(data, at: start + 32 * $0, count: 32) }
+    }
+
+    private static func parseData(startPosition position: Int, inputArguments data: Data) throws -> Data {
+        let size = try int(data, at: position)
+        return try slice(data, at: position + 32, count: size)
     }
 
     private static func encode(array: [Data]) -> Data {

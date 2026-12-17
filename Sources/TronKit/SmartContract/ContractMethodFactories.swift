@@ -40,6 +40,6 @@ open class ContractMethodFactories {
         let methodId = Data(input.prefix(4))
         let factory = factories[methodId]
 
-        return try? factory?.createMethod(inputArguments: Data(input.suffix(from: 4)))
+        return try? factory?.createMethod(inputArguments: Data(input.dropFirst(4)))
     }
 }

@@ -187,20 +187,22 @@ private struct FakeHistoryProvider: IHistoryProvider {
     }
 }
 
-/// Always returns the same block height; nothing else is expected to be called
-private struct FakeNodeProvider: IRpcApiProvider, INodeApiProvider {
+/// Answers every integer RPC (block height, gas estimate) with `intResult`; no account is active
+struct FakeNodeProvider: IRpcApiProvider, INodeApiProvider {
     private struct UnexpectedCall: Error {}
 
+    var intResult = 100
+
     func fetch<T>(rpc _: JsonRpc<T>) async throws -> T {
-        guard let height = 100 as? T else {
+        guard let result = intResult as? T else {
             throw UnexpectedCall()
         }
 
-        return height
+        return result
     }
 
     func fetchAccount(address _: String) async throws -> NodeAccountResponse? {
-        throw UnexpectedCall()
+        nil
     }
 
     func fetchChainParameters() async throws -> [ChainParameterResponse] {

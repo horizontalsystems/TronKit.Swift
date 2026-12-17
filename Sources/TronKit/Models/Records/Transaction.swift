@@ -51,7 +51,8 @@ public class Transaction: Record {
         self.energyFee = energyFee
         self.energyUsageTotal = energyUsageTotal
 
-        contractsRaw = contractsMap.flatMap { try? JSONSerialization.data(withJSONObject: $0) }
+        // JSONSerialization raises an NSException for an invalid object, and `try?` does not catch it
+        contractsRaw = contractsMap.flatMap { JSONSerialization.isValidJSONObject($0) ? try? JSONSerialization.data(withJSONObject: $0) : nil }
 
         super.init()
 

@@ -40,7 +40,8 @@ open class UnknownTransactionDecoration: TransactionDecoration {
             incomingValue = value
         }
         for incomingInternalTransaction in incomingInternalTransactions {
-            incomingValue += incomingInternalTransaction.value
+            let (sum, overflow) = incomingValue.addingReportingOverflow(incomingInternalTransaction.value)
+            incomingValue = overflow ? (incomingInternalTransaction.value > 0 ? .max : .min) : sum
         }
 
         // if has value or has internalTxs must add Evm tag

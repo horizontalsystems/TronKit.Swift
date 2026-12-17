@@ -8,7 +8,7 @@ public struct Address {
     public let base58: String
 
     public init(raw: Data) throws {
-        var prefixedRaw = raw
+        var prefixedRaw = Data(raw)
 
         if prefixedRaw.count == 20 {
             prefixedRaw = [0x41] + prefixedRaw
@@ -50,11 +50,11 @@ public struct Address {
 
 extension Address {
     private static func validate(data: Data) throws {
-        guard data[0] == 0x41 else {
-            throw ValidationError.wrongAddressPrefix
-        }
         guard data.count == 21 else {
             throw ValidationError.invalidAddressLength
+        }
+        guard data.first == 0x41 else {
+            throw ValidationError.wrongAddressPrefix
         }
     }
 }

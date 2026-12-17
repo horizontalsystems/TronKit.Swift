@@ -83,6 +83,10 @@ extension TronScanProvider: IHistoryProvider {
 
         let balance = (map["balance"] as? Int) ?? 0
 
+        guard balance >= 0 else {
+            throw RequestError.invalidResponse
+        }
+
         var trc20 = [Address: BigUInt]()
         if let tokenBalances = map["trc20token_balances"] as? [[String: Any]] {
             for token in tokenBalances {
