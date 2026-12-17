@@ -94,6 +94,11 @@ final class InputHardeningTests: XCTestCase {
             _ = try await account(["address": "address", "balance": "5"])
             XCTFail("a balance of a wrong type must throw")
         } catch {}
+
+        do {
+            _ = try await account(["message": "x"])
+            XCTFail("a reply that is not an account must throw")
+        } catch {}
     }
 
     // MARK: - Fees

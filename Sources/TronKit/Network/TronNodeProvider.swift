@@ -170,7 +170,8 @@ extension TronNodeProvider: INodeApiProvider {
                 return nil
             }
 
-            guard let balance = (map["balance"] ?? 0) as? Int, balance >= 0 else {
+            // A reply without both fields, like an error message, is not an account
+            guard map["address"] != nil || map["balance"] != nil, let balance = (map["balance"] ?? 0) as? Int, balance >= 0 else {
                 throw RequestError.invalidResponse
             }
 
