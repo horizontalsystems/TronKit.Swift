@@ -219,26 +219,105 @@ extension TransactionStorage {
     }
 
     func transaction(hash: Data) throws -> Transaction? {
-        try dbPool.read { db in try Transaction.filter(Transaction.Columns.hash == hash).fetchOne(db) }
+        try dbPool.read { db in try Self.transaction(hash: hash, db: db) }
     }
 
-    func save(transactions: [Transaction], replaceOnConflict: Bool) throws {
+    /// Saves one page in one transaction: a stub saved without its transfers could be processed, and the transfers would
+    /// never be tagged. A stub does not replace a stored row, unless it confirms an unconfirmed one.
+    func save(
+        stubs: [Transaction] = [], transactions: [Transaction] = [],
+        internalTransactions: [InternalTransaction] = [], trc20Transfers: [Trc20EventRecord] = []
+    ) throws {
         try dbPool.write { db in
-            for transaction in transactions {
-                if !replaceOnConflict,
-                   let existing = try Transaction.filter(Transaction.Columns.hash == transaction.hash).fetchOne(db)
-                {
-                    // Strict-upgrade merge: only when the incoming row confirms a still-unconfirmed existing one
-                    // (e.g. a synced TRC20 tx confirming a locally-injected pending row). Otherwise keep existing.
-                    if !existing.confirmed, transaction.confirmed {
-                        try Self.merge(existing: existing, incoming: transaction).save(db)
-                    }
+            for stub in stubs {
+                guard let existing = try Self.transaction(hash: stub.hash, db: db) else {
+                    try stub.save(db)
                     continue
                 }
 
+                // Strict-upgrade merge: only when the incoming row confirms a still-unconfirmed existing one
+                // (e.g. a synced TRC20 tx confirming a locally-injected pending row). Otherwise keep existing.
+                if !existing.confirmed, stub.confirmed {
+                    try Self.merge(existing: existing, incoming: stub).save(db)
+                }
+            }
+
+            for internalTransaction in internalTransactions {
+                try internalTransaction.save(db)
+            }
+
+            for (hash, transfers) in Dictionary(grouping: trc20Transfers, by: { $0.transactionHash }) {
+                let alreadyExists = try Trc20EventRecord
+                    .filter(Trc20EventRecord.Columns.transactionHash == hash)
+                    .fetchCount(db) > 0
+                if alreadyExists {
+                    continue
+                }
+                for transfer in transfers {
+                    try transfer.save(db)
+                }
+            }
+
+            for transaction in transactions {
                 try transaction.save(db)
             }
         }
+    }
+
+    // The methods below check and write in one transaction, because a sync may confirm the row in between. They return
+    // whether the row was written.
+
+    func saveUnlessConfirmed(transaction: Transaction) throws -> Bool {
+        try dbPool.write { db in
+            if let existing = try Self.transaction(hash: transaction.hash, db: db), existing.confirmed {
+                return false
+            }
+
+            try transaction.save(db)
+            return true
+        }
+    }
+
+    func saveIfAbsent(transaction: Transaction) throws -> Bool {
+        try dbPool.write { db in
+            guard try Self.transaction(hash: transaction.hash, db: db) == nil else {
+                return false
+            }
+
+            try transaction.save(db)
+            return true
+        }
+    }
+
+    /// Rebuilds a pending row as failed and not processed
+    func markFailed(hash: Data) throws -> Bool {
+        try dbPool.write { db in
+            guard let existing = try Self.transaction(hash: hash, db: db), !existing.confirmed, !existing.isFailed else {
+                return false
+            }
+
+            let failed = Transaction(
+                hash: existing.hash,
+                timestamp: existing.timestamp,
+                isFailed: true,
+                blockNumber: existing.blockNumber,
+                confirmed: false,
+                fee: existing.fee,
+                netUsage: existing.netUsage,
+                netFee: existing.netFee,
+                energyUsage: existing.energyUsage,
+                energyFee: existing.energyFee,
+                energyUsageTotal: existing.energyUsageTotal,
+                contractsRaw: existing.contractsRaw
+            )
+
+            try failed.save(db)
+            return true
+        }
+    }
+
+    private static func transaction(hash: Data, db: Database) throws -> Transaction? {
+        try Transaction.filter(Transaction.Columns.hash == hash).fetchOne(db)
     }
 
     /// Fold a confirming incoming row into an existing one. Incoming wins for on-chain facts — including isFailed:
@@ -262,44 +341,32 @@ extension TransactionStorage {
         )
     }
 
-    func save(internalTransactions: [InternalTransaction]) throws {
+    /// Saves the tags and marks the transactions processed in one transaction. A row confirmed or failed since it was read
+    /// is left out, so that its newer version is processed next. Returns the hashes of the processed ones.
+    func saveProcessed(_ items: [(transaction: Transaction, tags: [TransactionTagRecord])]) throws -> Set<Data> {
         try dbPool.write { db in
-            for internalTransaction in internalTransactions {
-                try internalTransaction.save(db)
-            }
-        }
-    }
+            var hashes = Set<Data>()
 
-    func save(trc20Transfers: [Trc20EventRecord]) throws {
-        try dbPool.write { db in
-            let transfersByHash = Dictionary(grouping: trc20Transfers, by: { $0.transactionHash })
-            for (hash, transfers) in transfersByHash {
-                let alreadyExists = try Trc20EventRecord
-                    .filter(Trc20EventRecord.Columns.transactionHash == hash)
-                    .fetchCount(db) > 0
-                if alreadyExists {
+            for item in items {
+                // `confirmed` is a nullable column, read as false
+                let count = try Transaction
+                    .filter(Transaction.Columns.hash == item.transaction.hash)
+                    .filter((Transaction.Columns.confirmed ?? false) == item.transaction.confirmed)
+                    .filter(Transaction.Columns.isFailed == item.transaction.isFailed)
+                    .updateAll(db, [Transaction.Columns.processed.set(to: true)])
+
+                guard count > 0 else {
                     continue
                 }
-                for transfer in transfers {
-                    try transfer.save(db)
+
+                for tag in item.tags {
+                    try tag.save(db)
                 }
-            }
-        }
-    }
 
-    /// Saves the tags and marks the transactions processed in one transaction
-    func saveProcessed(hashes: [Data], tags: [TransactionTagRecord]) throws {
-        try dbPool.write { db in
-            for tag in tags {
-                try tag.save(db)
+                hashes.insert(item.transaction.hash)
             }
 
-            // Row by row, because one IN list could exceed SQLite's variable limit
-            for hash in hashes {
-                _ = try Transaction
-                    .filter(Transaction.Columns.hash == hash)
-                    .updateAll(db, [Transaction.Columns.processed.set(to: true)])
-            }
+            return hashes
         }
     }
 

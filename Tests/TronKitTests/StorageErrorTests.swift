@@ -40,7 +40,7 @@ final class StorageErrorTests: XCTestCase {
         try database.rejectInserts(table: "chain_parameters")
 
         XCTAssertThrowsError(try storage.save(lastBlockHeight: 1))
-        XCTAssertThrowsError(try storage.save(apiPath: "trc20", lastTransactionTimestamp: 1))
+        XCTAssertThrowsError(try storage.save(apiPath: "trc20", lastTransactionTimestamp: 1, initial: false))
         XCTAssertThrowsError(try storage.saveChainParameter(key: "getEnergyFee", value: 1))
     }
 
@@ -49,8 +49,8 @@ final class StorageErrorTests: XCTestCase {
         let storage = try TransactionStorage(databaseDirectoryUrl: database.directory, databaseFileName: database.fileName)
         try database.rejectInserts(table: "transactions")
 
-        XCTAssertThrowsError(try storage.save(transactions: [transaction(hash: 1)], replaceOnConflict: true))
-        XCTAssertThrowsError(try storage.save(transactions: [transaction(hash: 1)], replaceOnConflict: false))
+        XCTAssertThrowsError(try storage.save(transactions: [transaction(hash: 1)]))
+        XCTAssertThrowsError(try storage.save(stubs: [transaction(hash: 1)]))
     }
 
     /// The save reads before it writes, so it needs both the busy timeout and immediate transactions: the other
@@ -58,7 +58,7 @@ final class StorageErrorTests: XCTestCase {
     func testSaveWaitsForAnotherConnection() throws {
         let database = try TestDatabase()
         let storage = try TransactionStorage(databaseDirectoryUrl: database.directory, databaseFileName: database.fileName)
-        try storage.save(transactions: [transaction(hash: 1)], replaceOnConflict: true)
+        try storage.save(transactions: [transaction(hash: 1)])
 
         let locked = expectation(description: "locked")
         let released = expectation(description: "released")
@@ -80,7 +80,7 @@ final class StorageErrorTests: XCTestCase {
         }
 
         wait(for: [locked], timeout: 5)
-        XCTAssertNoThrow(try storage.save(transactions: [transaction(hash: 2)], replaceOnConflict: false))
+        XCTAssertNoThrow(try storage.save(stubs: [transaction(hash: 2)]))
         wait(for: [released], timeout: 5)
 
         XCTAssertEqual(try database.int("SELECT COUNT(*) FROM transactions"), 2)

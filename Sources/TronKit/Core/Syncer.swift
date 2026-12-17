@@ -220,7 +220,7 @@ extension Syncer: ISyncTimerDelegate {
 
             finish(generation: generation, state: .synced)
         } catch {
-            finish(generation: generation, state: .notSynced(error: error))
+            finish(generation: generation, state: .failed(error: error))
         }
     }
 

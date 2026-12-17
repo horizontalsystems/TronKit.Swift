@@ -18,9 +18,6 @@ class TransactionSyncer {
     private let statePublished: LockedPublished<SyncState>
     private var syncTask: AnyTask?
     private var generation = 0
-    /// Kept until a run processes its rows: after a failed run the cursors are already set, and a retry would announce a
-    /// restored history as new transactions
-    private var pendingInitial = false
 
     init(
         historyProvider: IHistoryProvider,
@@ -82,21 +79,10 @@ class TransactionSyncer {
         statePublished.publishStaged()
     }
 
-    private func updatePendingInitial(isInitial: Bool) -> Bool {
+    private func isCurrent(generation: Int) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        pendingInitial = pendingInitial || isInitial
-        return pendingInitial
-    }
-
-    /// Ignored for a cancelled run: the current one may still have to process its rows
-    private func clearPendingInitial(generation: Int) {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if generation == self.generation {
-            pendingInitial = false
-        }
+        return generation == self.generation
     }
 }
 
@@ -131,7 +117,7 @@ extension TransactionSyncer {
             try await syncTransactions(generation: generation)
             finish(generation: generation, state: .synced)
         } catch {
-            finish(generation: generation, state: .notSynced(error: error))
+            finish(generation: generation, state: .failed(error: error))
         }
     }
 
@@ -139,8 +125,9 @@ extension TransactionSyncer {
         let lastTrc20Timestamp = try storage.lastTransactionTimestamp(apiPath: Self.trc20Path) ?? 0
         let lastTxTimestamp = try storage.lastTransactionTimestamp(apiPath: Self.transactionsPath) ?? 0
 
-        // Set before the first cursor is saved, because a failure later in the run leaves the cursors set
-        let initial = updatePendingInitial(isInitial: lastTxTimestamp == 0 || lastTrc20Timestamp == 0)
+        // A run that failed after saving a cursor leaves the mark, so that a retry, also by another kit on the same files,
+        // does not announce a restored history as new transactions
+        let initial = try lastTxTimestamp == 0 || lastTrc20Timestamp == 0 || storage.isInitialSyncPending()
 
         // Fetch TRC20 transfers
         var totalFetched = 0
@@ -156,7 +143,7 @@ extension TransactionSyncer {
 
             if !transactions.isEmpty {
                 try transactionManager.save(trc20TransferResponses: transactions)
-                try saveCursor(apiPath: Self.trc20Path, timestamps: transactions.map(\.blockTimestamp))
+                try saveCursor(apiPath: Self.trc20Path, timestamps: transactions.map(\.blockTimestamp), initial: initial)
             }
 
             totalFetched += transactions.count
@@ -177,7 +164,7 @@ extension TransactionSyncer {
 
             if !transactions.isEmpty {
                 try transactionManager.save(transactionResponses: transactions)
-                try saveCursor(apiPath: Self.transactionsPath, timestamps: transactions.map(\.blockTimestamp))
+                try saveCursor(apiPath: Self.transactionsPath, timestamps: transactions.map(\.blockTimestamp), initial: initial)
             }
 
             totalFetched += transactions.count
@@ -185,15 +172,19 @@ extension TransactionSyncer {
         } while cursor != nil && totalFetched < Self.maxTransactionCount
 
         try transactionManager.process(initial: initial)
-        clearPendingInitial(generation: generation)
+
+        // A cancelled run leaves the mark to the current one, which may still have to process its rows
+        if initial, isCurrent(generation: generation) {
+            try storage.clearInitialSync()
+        }
     }
 
-    private func saveCursor(apiPath: String, timestamps: [Int]) throws {
+    private func saveCursor(apiPath: String, timestamps: [Int], initial: Bool) throws {
         guard let timestamp = Self.cursor(timestamps: timestamps, now: Int(Date().timeIntervalSince1970 * 1000)) else {
             return
         }
 
-        try storage.save(apiPath: apiPath, lastTransactionTimestamp: timestamp)
+        try storage.save(apiPath: apiPath, lastTransactionTimestamp: timestamp, initial: initial)
     }
 
     func stop() {

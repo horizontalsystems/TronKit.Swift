@@ -67,7 +67,7 @@ final class StorageDecodingTests: XCTestCase {
 
     private func saveTransaction(storage: TransactionStorage) throws -> Data {
         let hash = Data([0xA1])
-        try storage.save(transactions: [Transaction(hash: hash, timestamp: 1, isFailed: false, confirmed: true)], replaceOnConflict: true)
+        try storage.save(transactions: [Transaction(hash: hash, timestamp: 1, isFailed: false, confirmed: true)])
         return hash
     }
 }

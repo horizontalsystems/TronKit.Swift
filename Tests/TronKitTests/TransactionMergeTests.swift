@@ -31,15 +31,15 @@ final class TransactionMergeTests: XCTestCase {
         XCTAssertFalse(TransactionStorage.merge(existing: locallyFailed, incoming: confirmedOk).isFailed)
     }
 
-    // MARK: - save(transactions:replaceOnConflict: false) predicate
+    // MARK: - save(stubs:) predicate
 
-    func testFalseBranchMergesWhenIncomingConfirmsPending() throws {
+    func testStubMergesWhenIncomingConfirmsPending() throws {
         let storage = try makeStorage()
         let hash = h(0xA1)
         let contract = Data([0x09])
-        try storage.save(transactions: [tx(hash: hash, timestamp: 100, confirmed: false, contract: contract)], replaceOnConflict: true)
+        try storage.save(transactions: [tx(hash: hash, timestamp: 100, confirmed: false, contract: contract)])
 
-        try storage.save(transactions: [stub(hash: hash, timestamp: 200)], replaceOnConflict: false)
+        try storage.save(stubs: [stub(hash: hash, timestamp: 200)])
 
         let row = try XCTUnwrap(storage.unprocessedTransactions().first { $0.hash == hash })
         XCTAssertTrue(row.confirmed)
@@ -48,23 +48,23 @@ final class TransactionMergeTests: XCTestCase {
         XCTAssertFalse(row.processed)
     }
 
-    func testFalseBranchKeepsExistingWhenAlreadyConfirmed() throws {
+    func testStubKeepsExistingWhenAlreadyConfirmed() throws {
         let storage = try makeStorage()
         let hash = h(0xB2)
         let contract = Data([0x09])
-        try storage.save(transactions: [tx(hash: hash, timestamp: 100, blockNumber: 1, confirmed: true, contract: contract)], replaceOnConflict: true)
+        try storage.save(transactions: [tx(hash: hash, timestamp: 100, blockNumber: 1, confirmed: true, contract: contract)])
 
-        try storage.save(transactions: [stub(hash: hash, timestamp: 999)], replaceOnConflict: false)
+        try storage.save(stubs: [stub(hash: hash, timestamp: 999)])
 
         let row = try XCTUnwrap(storage.unprocessedTransactions().first { $0.hash == hash })
         XCTAssertEqual(row.timestamp, 100) // untouched
         XCTAssertEqual(row.contractsRaw, contract) // not clobbered to nil
     }
 
-    func testFalseBranchInsertsWhenAbsent() throws {
+    func testStubInsertsWhenAbsent() throws {
         let storage = try makeStorage()
         let hash = h(0xC3)
-        try storage.save(transactions: [stub(hash: hash, timestamp: 100)], replaceOnConflict: false)
+        try storage.save(stubs: [stub(hash: hash, timestamp: 100)])
         XCTAssertNotNil(try storage.unprocessedTransactions().first { $0.hash == hash })
     }
 

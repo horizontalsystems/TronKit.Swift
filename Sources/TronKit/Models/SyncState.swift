@@ -24,6 +24,13 @@ public enum SyncState {
     }
 }
 
+extension SyncState {
+    /// The state of a failed sync. The app shows the error, so a database error is replaced by one without SQL.
+    static func failed(error: Error) -> SyncState {
+        .notSynced(error: DatabaseFailure(error: error) ?? error)
+    }
+}
+
 extension SyncState: Equatable {
     public static func == (lhs: SyncState, rhs: SyncState) -> Bool {
         switch (lhs, rhs) {

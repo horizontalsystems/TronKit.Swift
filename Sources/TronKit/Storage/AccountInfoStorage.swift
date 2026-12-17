@@ -77,13 +77,14 @@ extension AccountInfoStorage {
 
     func allTrc20Addresses() throws -> [String] {
         let prefix = "trc20/"
-        let balances = try dbPool.read { db in
-            try Balance.filter(Balance.Columns.id != trxId).fetchAll(db)
+        // Only the ids: a corrupt balance must not block the sync that overwrites it
+        let rows = try dbPool.read { db in
+            try Row.fetchAll(db, Balance.filter(Balance.Columns.id != trxId).select(Balance.Columns.id))
         }
 
-        return balances.compactMap { balance in
-            guard balance.id.hasPrefix(prefix) else { return nil }
-            return String(balance.id.dropFirst(prefix.count))
+        return rows.compactMap { row in
+            guard let id = String.fromDatabaseValue(row[0]), id.hasPrefix(prefix) else { return nil }
+            return String(id.dropFirst(prefix.count))
         }
     }
 }

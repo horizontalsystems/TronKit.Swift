@@ -6,6 +6,29 @@ enum StorageError: Error {
     case invalidRow(column: String)
 }
 
+/// A `DatabaseError` reduced to the result code and SQLite's message: no SQL or arguments
+struct DatabaseFailure: LocalizedError, CustomStringConvertible {
+    let code: Int32
+    let message: String
+
+    init?(error: Error) {
+        guard let error = error as? DatabaseError else {
+            return nil
+        }
+
+        code = error.extendedResultCode.rawValue
+        message = error.message ?? ""
+    }
+
+    var description: String {
+        "SQLite error \(code): \(message)"
+    }
+
+    var errorDescription: String? {
+        description
+    }
+}
+
 extension DatabasePool {
     static func tronKitPool(path: String) throws -> DatabasePool {
         var configuration = Configuration()
@@ -51,13 +74,7 @@ extension Logger {
 
     /// Logs only the result code and SQLite's message: no SQL, arguments or row contents
     func storageError(_ error: Error, context: String) {
-        let text: String
-
-        if let error = error as? DatabaseError {
-            text = "SQLite error \(error.extendedResultCode.rawValue): \(error.message ?? "")"
-        } else {
-            text = String(describing: type(of: error))
-        }
+        let text = DatabaseFailure(error: error)?.description ?? String(describing: type(of: error))
 
         // `Logger` creates its date formatter lazily and without a lock, and storage errors come from several threads
         Self.storageErrorQueue.async {

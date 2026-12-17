@@ -2,6 +2,9 @@ import Foundation
 import GRDB
 
 class SyncerStorage {
+    /// A reserved row of the timestamp table, present while the initial sync has unprocessed rows
+    private static let initialSyncPath = "initial-sync"
+
     private let dbPool: DatabasePool
 
     init(databaseDirectoryUrl: URL, databaseFileName: String) throws {
@@ -65,10 +68,25 @@ extension SyncerStorage {
         }
     }
 
-    func save(apiPath: String, lastTransactionTimestamp timestamp: Int) throws {
+    /// The cursor hides that the sync is the initial one, so `initial` is stored together with it
+    func save(apiPath: String, lastTransactionTimestamp timestamp: Int, initial: Bool) throws {
         try dbPool.write { db in
+            if initial {
+                try TransactionSyncTimestamp(apiPath: Self.initialSyncPath, lastTransactionTimestamp: 0).insert(db)
+            }
+
             let txSyncTimestamp = TransactionSyncTimestamp(apiPath: apiPath, lastTransactionTimestamp: timestamp)
             try txSyncTimestamp.insert(db)
+        }
+    }
+
+    func isInitialSyncPending() throws -> Bool {
+        try lastTransactionTimestamp(apiPath: Self.initialSyncPath) != nil
+    }
+
+    func clearInitialSync() throws {
+        try dbPool.write { db in
+            _ = try TransactionSyncTimestamp.filter(TransactionSyncTimestamp.Columns.apiPath == Self.initialSyncPath).deleteAll(db)
         }
     }
 

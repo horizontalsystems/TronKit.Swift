@@ -48,6 +48,47 @@ final class SyncStorageFailureTests: XCTestCase {
         XCTAssertEqual(published.first?.initial, true)
     }
 
+    func testInitialFlagIsKeptByASecondSyncerOnTheSameFiles() throws {
+        let context = try TransactionContext()
+        try context.database.rejectInserts(table: "transactionTag")
+        XCTAssertTrue(sync(context.syncer).notSynced)
+        try context.database.allowInserts(table: "transactionTag")
+
+        let second = try TransactionContext(database: context.database, syncerDatabase: context.syncerDatabase)
+        var published = [Bool]()
+        second.transactionManager.fullTransactionsPublisher.sink { published.append($1) }.store(in: &cancellables)
+
+        XCTAssertTrue(sync(second.syncer).synced)
+        XCTAssertEqual(published, [true])
+        XCTAssertFalse(try second.syncerStorage.isInitialSyncPending())
+    }
+
+    /// The send must neither process the rows of the failed page nor announce them
+    func testFailedPageSaveFollowedBySendAndRetry() throws {
+        let context = try TransactionContext()
+        let sentHash = Data([0xA3])
+        var published = [(hashes: Set<Data>, initial: Bool)]()
+        context.transactionManager.fullTransactionsPublisher
+            .sink { published.append((hashes: Set($0.map(\.transaction.hash)), initial: $1)) }
+            .store(in: &cancellables)
+        try context.database.rejectInserts(table: "events")
+
+        XCTAssertTrue(sync(context.syncer).notSynced)
+        XCTAssertNil(try context.transactionStorage.transaction(hash: FakeHistoryProvider.trc20Hash))
+
+        try context.transactionManager.handle(newTransaction: .fake(hash: sentHash, timestamp: Self.timestamp))
+        try context.database.allowInserts(table: "events")
+
+        XCTAssertTrue(sync(context.syncer).synced)
+        XCTAssertEqual(published.map(\.hashes), [[sentHash], [FakeHistoryProvider.trc20Hash, FakeHistoryProvider.transactionHash]])
+        XCTAssertEqual(published.map(\.initial), [false, true])
+
+        let incoming = try context.transactionManager.loadFullTransactions(
+            tagQueries: [TransactionTagQuery(type: .incoming, protocol: .eip20, address: nil)], hash: nil, descending: true, limit: nil
+        )
+        XCTAssertEqual(incoming.map(\.transaction.hash), [FakeHistoryProvider.trc20Hash])
+    }
+
     // MARK: - Balances
 
     func testFailedBalanceSavePublishesNothingAndIsRetriedAtTheSameHeight() throws {
@@ -114,15 +155,20 @@ final class SyncStorageFailureTests: XCTestCase {
 
 private struct TransactionContext {
     let database: TestDatabase
+    let syncerDatabase: TestDatabase
     let syncerStorage: SyncerStorage
     let transactionStorage: TransactionStorage
     let transactionManager: TransactionManager
     let syncer: TransactionSyncer
 
     init() throws {
+        try self.init(database: TestDatabase(), syncerDatabase: TestDatabase())
+    }
+
+    init(database: TestDatabase, syncerDatabase: TestDatabase) throws {
         let address = try FakeHistoryProvider.userAddress()
-        let syncerDatabase = try TestDatabase()
-        database = try TestDatabase()
+        self.database = database
+        self.syncerDatabase = syncerDatabase
         syncerStorage = try SyncerStorage(databaseDirectoryUrl: syncerDatabase.directory, databaseFileName: syncerDatabase.fileName)
         transactionStorage = try TransactionStorage(databaseDirectoryUrl: database.directory, databaseFileName: database.fileName)
         transactionManager = TransactionManager(
@@ -184,6 +230,19 @@ private struct FakeHistoryProvider: IHistoryProvider {
 
     func fetchTrc20Transactions(address _: String, minTimestamp: Int, cursor _: String?) async throws -> ([Trc20TransactionResponse], nextCursor: String?) {
         (minTimestamp <= timestamp ? [transfer] : [], nil)
+    }
+}
+
+extension CreatedTransactionResponse {
+    static func fake(hash: Data, timestamp: Int) throws -> CreatedTransactionResponse {
+        try CreatedTransactionResponse(JSON: [
+            "txID": hash.hs.hex,
+            "raw_data_hex": "00",
+            "raw_data": [
+                "contract": [[String: Any]](), "ref_block_bytes": "", "ref_block_hash": "",
+                "expiration": 0, "fee_limit": 0, "timestamp": timestamp,
+            ] as [String: Any],
+        ])
     }
 }
 

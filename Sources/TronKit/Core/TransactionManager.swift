@@ -88,13 +88,11 @@ extension TransactionManager {
             )
         }
 
-        var transactionRecords = internalTransactionRecords.map { internalTx in
+        let stubRecords = internalTransactionRecords.map { internalTx in
             Transaction(hash: internalTx.transactionHash, timestamp: internalTx.timestamp, isFailed: false, confirmed: true)
         }
-        try storage.save(transactions: transactionRecords, replaceOnConflict: false)
-        try storage.save(internalTransactions: internalTransactionRecords)
 
-        transactionRecords = transactionResponses.compactMap { response in
+        let transactionRecords = transactionResponses.compactMap { response -> Transaction? in
             guard let response = response as? TransactionResponse else {
                 return nil
             }
@@ -114,7 +112,8 @@ extension TransactionManager {
                 contractsMap: response.rawData.contract
             )
         }
-        try storage.save(transactions: transactionRecords, replaceOnConflict: true)
+
+        try storage.save(stubs: stubRecords, transactions: transactionRecords, internalTransactions: internalTransactionRecords)
     }
 
     func save(trc20TransferResponses: [Trc20TransactionResponse]) throws {
@@ -133,38 +132,48 @@ extension TransactionManager {
             )
         }
 
-        let transactionRecords = trc20TransferRecords.map { transfer in
+        let stubRecords = trc20TransferRecords.map { transfer in
             Transaction(hash: transfer.transactionHash, timestamp: transfer.blockTimestamp, isFailed: false, confirmed: true)
         }
 
-        try storage.save(transactions: transactionRecords, replaceOnConflict: false)
-        try storage.save(trc20Transfers: trc20TransferRecords)
+        try storage.save(stubs: stubRecords, trc20Transfers: trc20TransferRecords)
     }
 
     func process(initial: Bool) throws {
-        let transactions = try storage.unprocessedTransactions()
+        try process(transactions: storage.unprocessedTransactions(), initial: initial)
+    }
 
+    /// Only this transaction: other unprocessed rows may belong to a restored history that is still being synced
+    private func process(hash: Data) throws {
+        guard let transaction = try storage.transaction(hash: hash), !transaction.processed else {
+            return
+        }
+
+        try process(transactions: [transaction], initial: false)
+    }
+
+    private func process(transactions: [Transaction], initial: Bool) throws {
         guard !transactions.isEmpty else {
             return
         }
 
-        let fullTransactions = try decorationManager.decorate(transactions: transactions)
-
-        var fullTransactionsWithTags = [(transaction: FullTransaction, tags: [TransactionTag])]()
-        var tagRecords = [TransactionTagRecord]()
-
-        for fullTransaction in fullTransactions {
-            let tags = fullTransaction.decoration.tags(userAddress: userAddress)
-            tagRecords.append(contentsOf: tags.map {
-                TransactionTagRecord(transactionHash: fullTransaction.transaction.hash, tag: $0)
-            })
-            fullTransactionsWithTags.append((transaction: fullTransaction, tags: tags))
+        let fullTransactionsWithTags = try decorationManager.decorate(transactions: transactions).map {
+            (transaction: $0, tags: $0.decoration.tags(userAddress: userAddress))
         }
 
-        try storage.saveProcessed(hashes: transactions.map(\.hash), tags: tagRecords)
+        let processedHashes = try storage.saveProcessed(fullTransactionsWithTags.map { fullTransaction, tags in
+            let hash = fullTransaction.transaction.hash
+            return (transaction: fullTransaction.transaction, tags: tags.map { TransactionTagRecord(transactionHash: hash, tag: $0) })
+        })
 
-        fullTransactionsSubject.send((fullTransactions, initial))
-        fullTransactionsWithTagsSubject.send(fullTransactionsWithTags)
+        let processed = fullTransactionsWithTags.filter { processedHashes.contains($0.transaction.transaction.hash) }
+
+        guard !processed.isEmpty else {
+            return
+        }
+
+        fullTransactionsSubject.send((processed.map(\.transaction), initial))
+        fullTransactionsWithTagsSubject.send(processed)
     }
 
     /// Never throws: the transaction is already broadcast, and an error would invite a second send
@@ -179,30 +188,28 @@ extension TransactionManager {
         )
 
         do {
-            try storage.save(transactions: [transaction], replaceOnConflict: true)
-            try process(initial: false)
+            if try storage.saveUnlessConfirmed(transaction: transaction) {
+                try process(hash: transaction.hash)
+            }
         } catch {
             logger?.storageError(error, context: "save sent transaction")
         }
     }
 
     func handle(pendingHash hash: Data, timestamp: Int, contractsMap: Any) {
+        let transaction = Transaction(
+            hash: hash,
+            timestamp: timestamp,
+            isFailed: false,
+            blockNumber: nil,
+            confirmed: false,
+            contractsMap: contractsMap
+        )
+
         do {
-            guard try storage.transaction(hash: hash) == nil else {
-                return
+            if try storage.saveIfAbsent(transaction: transaction) {
+                try process(hash: hash)
             }
-
-            let transaction = Transaction(
-                hash: hash,
-                timestamp: timestamp,
-                isFailed: false,
-                blockNumber: nil,
-                confirmed: false,
-                contractsMap: contractsMap
-            )
-
-            try storage.save(transactions: [transaction], replaceOnConflict: true)
-            try process(initial: false)
         } catch {
             logger?.storageError(error, context: "save pending transaction")
         }
@@ -213,27 +220,9 @@ extension TransactionManager {
     /// Rebuilds the row processed=false so process() re-emits the failed state.
     func markFailed(hash: Data) {
         do {
-            guard let existing = try storage.transaction(hash: hash), !existing.confirmed, !existing.isFailed else {
-                return
+            if try storage.markFailed(hash: hash) {
+                try process(hash: hash)
             }
-
-            let failed = Transaction(
-                hash: existing.hash,
-                timestamp: existing.timestamp,
-                isFailed: true,
-                blockNumber: existing.blockNumber,
-                confirmed: false,
-                fee: existing.fee,
-                netUsage: existing.netUsage,
-                netFee: existing.netFee,
-                energyUsage: existing.energyUsage,
-                energyFee: existing.energyFee,
-                energyUsageTotal: existing.energyUsageTotal,
-                contractsRaw: existing.contractsRaw
-            )
-
-            try storage.save(transactions: [failed], replaceOnConflict: true)
-            try process(initial: false)
         } catch {
             logger?.storageError(error, context: "mark pending transaction failed")
         }
