@@ -1,4 +1,6 @@
 import BigInt
+import Combine
+import Foundation
 import HsExtensions
 import HsToolKit
 
@@ -6,8 +8,6 @@ class Syncer {
     /// Mirrors EvmKit (Kit.onUpdate(lastBlockHeight:) → transactionSyncManager.sync()): a new block also triggers the
     /// transaction sync, so history updates while the app is foreground — not only on start/refresh.
     weak var transactionSyncer: TransactionSyncer?
-
-    private var tasks = Set<AnyTask>()
 
     private let accountInfoManager: AccountInfoManager
     private let chainParameterManager: ChainParameterManager
@@ -18,13 +18,17 @@ class Syncer {
     private let storage: SyncerStorage
     private let address: Address
     private let gaslessAccount: Bool
-    private var syncing = false
+
+    // Guards the state and the fields below. `generation` tells the current run from a cancelled one that is still ending.
+    private let lock: NSLock
+    private let statePublished: LockedPublished<SyncState>
+    private var syncTask: AnyTask?
+    private var generation = 0
     /// Set until the balances are stored. Without it an unchanged height would report `.synced` after a failed account
     /// sync. Initially true: a previous run may have saved the height and ended before the balances.
     private var needsAccountSync = true
 
-    @DistinctPublished private(set) var state: SyncState = .notSynced(error: Kit.SyncError.notStarted)
-    @DistinctPublished private(set) var lastBlockHeight: Int = 0
+    private let lastBlockHeightPublished: LockedPublished<Int>
 
     init(
         accountInfoManager: AccountInfoManager,
@@ -48,13 +52,18 @@ class Syncer {
         self.address = address
         self.gaslessAccount = gaslessAccount
 
-        syncTimer.delegate = self
+        let lock = NSLock()
+        self.lock = lock
+        statePublished = LockedPublished(.notSynced(error: Kit.SyncError.notStarted), lock: lock)
 
         do {
-            lastBlockHeight = try storage.lastBlockHeight() ?? 0
+            lastBlockHeightPublished = try LockedPublished(storage.lastBlockHeight() ?? 0)
         } catch {
             logger?.storageError(error, context: "read last block height")
+            lastBlockHeightPublished = LockedPublished(0)
         }
+
+        syncTimer.delegate = self
     }
 
     private func syncChainParameters() {
@@ -63,16 +72,80 @@ class Syncer {
         }
     }
 
-    private func set(state: SyncState) {
-        if case .syncing = state {} else {
-            syncing = false
+    /// Ends the run and frees the slot. Does nothing when the run was cancelled, so it cannot overwrite the state of a newer one.
+    private func finish(generation: Int, state: SyncState) {
+        lock.lock()
+
+        guard generation == self.generation else {
+            lock.unlock()
+            return
         }
 
-        self.state = state
+        let task = syncTask
+        syncTask = nil
+        statePublished.stage(state)
+        lock.unlock()
+
+        statePublished.publishStaged()
+        // Releasing `AnyTask` cancels the task, so it is kept until here
+        withExtendedLifetime(task) {}
+    }
+
+    /// Cancels the current run and frees the slot, so that a new run can start at once
+    private func cancelSync(state: SyncState?) {
+        lock.lock()
+        generation += 1
+        let task = syncTask
+        syncTask = nil
+        if let state {
+            statePublished.stage(state)
+        }
+        lock.unlock()
+
+        task?.cancel()
+        statePublished.publishStaged()
+    }
+
+    private var isAccountSyncNeeded: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return needsAccountSync
+    }
+
+    private func requireAccountSync() {
+        lock.lock()
+        defer { lock.unlock() }
+        needsAccountSync = true
+    }
+
+    /// Ignored for a cancelled run: the current one may still have to store the balances
+    private func accountSyncDone(generation: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if generation == self.generation {
+            needsAccountSync = false
+        }
     }
 }
 
 extension Syncer {
+    var state: SyncState {
+        statePublished.value
+    }
+
+    var statePublisher: AnyPublisher<SyncState, Never> {
+        statePublished.publisher
+    }
+
+    var lastBlockHeight: Int {
+        lastBlockHeightPublished.value
+    }
+
+    var lastBlockHeightPublisher: AnyPublisher<Int, Never> {
+        lastBlockHeightPublished.publisher
+    }
+
     func start() {
         syncChainParameters()
         syncTimer.start()
@@ -80,6 +153,13 @@ extension Syncer {
 
     func stop() {
         syncTimer.stop()
+        cancelSync(state: .notSynced(error: Kit.SyncError.notStarted))
+    }
+
+    /// Stops without publishing a state
+    func cancel() {
+        syncTimer.cancel()
+        cancelSync(state: nil)
     }
 
     func refresh() {
@@ -94,42 +174,54 @@ extension Syncer: ISyncTimerDelegate {
     func didUpdate(state: SyncTimer.State) {
         switch state {
         case .ready:
-            set(state: .syncing(progress: nil))
+            statePublished.set(.syncing(progress: nil))
             sync()
         case let .notReady(error):
-            tasks = Set()
-            set(state: .notSynced(error: error))
+            cancelSync(state: .notSynced(error: error))
         }
     }
 
     func sync() {
-        Task(priority: .userInitiated) { [weak self, rpcApiProvider, storage] in
-            do {
-                guard let syncer = self, !syncer.syncing else { return }
-                syncer.syncing = true
+        lock.lock()
+        defer { lock.unlock() }
 
-                let newLastBlockHeight = try await rpcApiProvider.fetch(rpc: BlockNumberJsonRpc())
-                try Task.checkCancellation()
+        guard syncTask == nil else {
+            return
+        }
 
-                guard newLastBlockHeight != syncer.lastBlockHeight || syncer.needsAccountSync else {
-                    syncer.set(state: .synced)
-                    return
-                }
+        generation += 1
+        let generation = generation
+        syncTask = Task(priority: .userInitiated) { [weak self] in
+            await self?.performSync(generation: generation)
+        }.erased()
+    }
 
-                try storage.save(lastBlockHeight: newLastBlockHeight)
-                syncer.lastBlockHeight = newLastBlockHeight
+    private func performSync(generation: Int) async {
+        do {
+            let newLastBlockHeight = try await rpcApiProvider.fetch(rpc: BlockNumberJsonRpc())
+            try Task.checkCancellation()
 
-                syncer.transactionSyncer?.sync()
-
-                syncer.needsAccountSync = true
-                try await syncer.syncAccount()
-                syncer.needsAccountSync = false
-
-                syncer.set(state: .synced)
-            } catch {
-                self?.set(state: .notSynced(error: error))
+            guard newLastBlockHeight != lastBlockHeight || isAccountSyncNeeded else {
+                finish(generation: generation, state: .synced)
+                return
             }
-        }.store(in: &tasks)
+
+            // Set before the height changes, so that no other run sees the new height without it
+            requireAccountSync()
+
+            try storage.save(lastBlockHeight: newLastBlockHeight)
+            try Task.checkCancellation()
+            lastBlockHeightPublished.set(newLastBlockHeight)
+
+            transactionSyncer?.sync()
+
+            try await syncAccount()
+            accountSyncDone(generation: generation)
+
+            finish(generation: generation, state: .synced)
+        } catch {
+            finish(generation: generation, state: .notSynced(error: error))
+        }
     }
 
     /// Fetch TRX + all TRC20 balances via history provider (single call), falling back to RPC when the fetch fails.

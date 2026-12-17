@@ -1,12 +1,17 @@
 import BigInt
 import Combine
+import Foundation
 import HsExtensions
 import HsToolKit
 
 class AccountInfoManager {
     private let storage: AccountInfoStorage
     private let logger: Logger?
+
+    // Guards the fields below
+    private let lock = NSLock()
     private var watchedTokens = Set<Address>()
+    private var isAccountActive = true
 
     // The last values known in this session, returned when a read fails
     private var cachedTrxBalance: BigUInt?
@@ -24,22 +29,26 @@ class AccountInfoManager {
     var trxBalance: BigUInt {
         do {
             let balance = try storage.trxBalance()
-            cachedTrxBalance = cachedTrxBalance ?? balance
+            locked { cachedTrxBalance = cachedTrxBalance ?? balance }
             return balance ?? 0
         } catch {
             logger?.storageError(error, context: "read TRX balance")
-            return cachedTrxBalance ?? 0
+            return locked { cachedTrxBalance } ?? 0
         }
     }
 
-    var accountActive: Bool = true {
-        didSet {
-            accountActiveSubject.send(accountActive)
-        }
+    private func locked<T>(_ body: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return body()
     }
 }
 
 extension AccountInfoManager {
+    var accountActive: Bool {
+        locked { isAccountActive }
+    }
+
     var trxBalancePublisher: AnyPublisher<BigUInt, Never> {
         trxBalanceSubject.eraseToAnyPublisher()
     }
@@ -47,11 +56,11 @@ extension AccountInfoManager {
     func trc20Balance(contractAddress: Address) -> BigUInt {
         do {
             let balance = try storage.trc20Balance(address: contractAddress.base58)
-            cachedTrc20Balances[contractAddress] = cachedTrc20Balances[contractAddress] ?? balance
+            locked { cachedTrc20Balances[contractAddress] = cachedTrc20Balances[contractAddress] ?? balance }
             return balance ?? 0
         } catch {
             logger?.storageError(error, context: "read TRC20 balance")
-            return cachedTrc20Balances[contractAddress] ?? 0
+            return locked { cachedTrc20Balances[contractAddress] } ?? 0
         }
     }
 
@@ -69,16 +78,19 @@ extension AccountInfoManager {
         let trxBalance = BigUInt(accountInfoResponse.balance)
         var trc20Balances = accountInfoResponse.trc20
 
-        for contractAddress in watchedTokens where trc20Balances[contractAddress] == nil {
+        for contractAddress in locked({ watchedTokens }) where trc20Balances[contractAddress] == nil {
             trc20Balances[contractAddress] = .zero
         }
 
         try storage.save(trxBalance: trxBalance, trc20Balances: Dictionary(trc20Balances.map { ($0.key.base58, $0.value) }, uniquingKeysWith: { $1 }))
 
-        cachedTrxBalance = trxBalance
-        cachedTrc20Balances = trc20Balances
-        accountActive = true
+        locked {
+            cachedTrxBalance = trxBalance
+            cachedTrc20Balances = trc20Balances
+            isAccountActive = true
+        }
 
+        accountActiveSubject.send(true)
         trxBalanceSubject.send(trxBalance)
         for (address, value) in trc20Balances {
             trc20BalanceSubject.send((address, value))
@@ -89,9 +101,12 @@ extension AccountInfoManager {
     func handle(trxBalance: BigUInt) throws {
         try storage.save(trxBalance: trxBalance)
 
-        cachedTrxBalance = trxBalance
-        accountActive = true
+        locked {
+            cachedTrxBalance = trxBalance
+            isAccountActive = true
+        }
 
+        accountActiveSubject.send(true)
         trxBalanceSubject.send(trxBalance)
     }
 
@@ -100,23 +115,24 @@ extension AccountInfoManager {
     func handle(trc20Balance: BigUInt, contractAddress: Address) throws {
         try storage.save(trc20Balance: trc20Balance, address: contractAddress.base58)
 
-        cachedTrc20Balances[contractAddress] = trc20Balance
+        locked { cachedTrc20Balances[contractAddress] = trc20Balance }
 
         trc20BalanceSubject.send((contractAddress, trc20Balance))
     }
 
     func watchTrc20(contractAddress: Address) {
-        watchedTokens.insert(contractAddress)
+        _ = locked { watchedTokens.insert(contractAddress) }
     }
 
     /// All addresses to sync balances for: previously seen (non-zero) + manually watched
     func trc20AddressesToSync() throws -> [Address] {
         let known = try Set(storage.allTrc20Addresses().compactMap { try? Address(address: $0) })
-        return Array(known.union(watchedTokens))
+        return Array(known.union(locked { watchedTokens }))
     }
 
     func handleInactiveAccount() {
-        accountActive = false
+        locked { isAccountActive = false }
+        accountActiveSubject.send(false)
         trxBalanceSubject.send(BigUInt.zero)
     }
 }

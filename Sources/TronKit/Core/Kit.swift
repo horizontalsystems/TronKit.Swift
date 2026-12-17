@@ -42,6 +42,12 @@ public class Kit {
         self.feeProvider = feeProvider
         self.logger = logger
     }
+
+    deinit {
+        // A running sync keeps its syncer and the storages alive until it ends. No state is published from here.
+        syncer.cancel()
+        transactionSyncer?.cancel()
+    }
 }
 
 // MARK: - Public API
@@ -72,16 +78,16 @@ public extension Kit {
     }
 
     var lastBlockHeightPublisher: AnyPublisher<Int, Never> {
-        syncer.$lastBlockHeight.eraseToAnyPublisher()
+        syncer.lastBlockHeightPublisher
     }
 
     var syncStatePublisher: AnyPublisher<SyncState, Never> {
-        syncer.$state.eraseToAnyPublisher()
+        syncer.statePublisher
     }
 
     var transactionsSyncStatePublisher: AnyPublisher<SyncState, Never> {
         if let transactionSyncer {
-            return transactionSyncer.$state.eraseToAnyPublisher()
+            return transactionSyncer.statePublisher
         }
         return Just(.notSynced(error: SyncError.noTransactionSource)).eraseToAnyPublisher()
     }

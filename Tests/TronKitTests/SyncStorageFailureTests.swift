@@ -89,11 +89,11 @@ final class SyncStorageFailureTests: XCTestCase {
     // MARK: - helpers
 
     private func sync(_ syncer: TransactionSyncer) -> SyncState {
-        finalState(publisher: syncer.$state.eraseToAnyPublisher(), sync: syncer.sync)
+        finalState(publisher: syncer.statePublisher, sync: syncer.sync)
     }
 
     private func sync(_ syncer: Syncer) -> SyncState {
-        finalState(publisher: syncer.$state.eraseToAnyPublisher(), sync: syncer.sync)
+        finalState(publisher: syncer.statePublisher, sync: syncer.sync)
     }
 
     private func finalState(publisher: AnyPublisher<SyncState, Never>, sync: () -> Void) -> SyncState {

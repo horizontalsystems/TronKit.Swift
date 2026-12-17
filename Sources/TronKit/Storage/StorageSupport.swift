@@ -47,6 +47,8 @@ extension Row {
 }
 
 extension Logger {
+    private static let storageErrorQueue = DispatchQueue(label: "io.horizontalsystems.tron-kit.storage-error", qos: .utility)
+
     /// Logs only the result code and SQLite's message: no SQL, arguments or row contents
     func storageError(_ error: Error, context: String) {
         let text: String
@@ -57,6 +59,9 @@ extension Logger {
             text = String(describing: type(of: error))
         }
 
-        self.error(text, context: ["TronKit", context], save: true)
+        // `Logger` creates its date formatter lazily and without a lock, and storage errors come from several threads
+        Self.storageErrorQueue.async {
+            self.error(text, context: ["TronKit", context], save: true)
+        }
     }
 }

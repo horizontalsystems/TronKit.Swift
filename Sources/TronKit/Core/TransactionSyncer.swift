@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import HsExtensions
 
@@ -7,18 +8,19 @@ class TransactionSyncer {
     private static let trc20Path = "trc20"
     private static let transactionsPath = "transactions"
 
-    private var tasks = Set<AnyTask>()
-
     private let historyProvider: IHistoryProvider
     private let transactionManager: TransactionManager
     private let storage: SyncerStorage
     private let address: Address
-    private var syncing = false
+
+    // Guards the state and the fields below. `generation` tells the current run from a cancelled one that is still ending.
+    private let lock: NSLock
+    private let statePublished: LockedPublished<SyncState>
+    private var syncTask: AnyTask?
+    private var generation = 0
     /// Kept until a run processes its rows: after a failed run the cursors are already set, and a retry would announce a
     /// restored history as new transactions
     private var pendingInitial = false
-
-    @DistinctPublished private(set) var state: SyncState = .notSynced(error: Kit.SyncError.notStarted)
 
     init(
         historyProvider: IHistoryProvider,
@@ -30,41 +32,115 @@ class TransactionSyncer {
         self.transactionManager = transactionManager
         self.storage = storage
         self.address = address
+
+        let lock = NSLock()
+        self.lock = lock
+        statePublished = LockedPublished(.notSynced(error: Kit.SyncError.notStarted), lock: lock)
     }
 
-    private func set(state: SyncState) {
-        if case .syncing = state {} else {
-            syncing = false
+    private func begin(generation: Int) {
+        lock.lock()
+        if generation == self.generation {
+            statePublished.stage(.syncing(progress: nil))
+        }
+        lock.unlock()
+
+        statePublished.publishStaged()
+    }
+
+    /// Ends the run and frees the slot. Does nothing when the run was cancelled, so it cannot overwrite the state of a newer one.
+    private func finish(generation: Int, state: SyncState) {
+        lock.lock()
+
+        guard generation == self.generation else {
+            lock.unlock()
+            return
         }
 
-        self.state = state
+        let task = syncTask
+        syncTask = nil
+        statePublished.stage(state)
+        lock.unlock()
+
+        statePublished.publishStaged()
+        // Releasing `AnyTask` cancels the task, so it is kept until here
+        withExtendedLifetime(task) {}
+    }
+
+    /// Cancels the current run and frees the slot, so that a new run can start at once
+    private func cancelSync(state: SyncState?) {
+        lock.lock()
+        generation += 1
+        let task = syncTask
+        syncTask = nil
+        if let state {
+            statePublished.stage(state)
+        }
+        lock.unlock()
+
+        task?.cancel()
+        statePublished.publishStaged()
+    }
+
+    private func updatePendingInitial(isInitial: Bool) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        pendingInitial = pendingInitial || isInitial
+        return pendingInitial
+    }
+
+    /// Ignored for a cancelled run: the current one may still have to process its rows
+    private func clearPendingInitial(generation: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if generation == self.generation {
+            pendingInitial = false
+        }
     }
 }
 
 extension TransactionSyncer {
-    func sync() {
-        Task(priority: .userInitiated) { [weak self] in
-            do {
-                guard let syncer = self, !syncer.syncing else { return }
-                syncer.syncing = true
-                syncer.state = .syncing(progress: nil)
-
-                try await syncer.syncTransactions()
-
-                syncer.set(state: .synced)
-            } catch {
-                self?.set(state: .notSynced(error: error))
-            }
-        }.store(in: &tasks)
+    var state: SyncState {
+        statePublished.value
     }
 
-    private func syncTransactions() async throws {
+    var statePublisher: AnyPublisher<SyncState, Never> {
+        statePublished.publisher
+    }
+
+    func sync() {
+        lock.lock()
+        defer { lock.unlock() }
+
+        guard syncTask == nil else {
+            return
+        }
+
+        generation += 1
+        let generation = generation
+        syncTask = Task(priority: .userInitiated) { [weak self] in
+            await self?.performSync(generation: generation)
+        }.erased()
+    }
+
+    private func performSync(generation: Int) async {
+        begin(generation: generation)
+
+        do {
+            try await syncTransactions(generation: generation)
+            finish(generation: generation, state: .synced)
+        } catch {
+            finish(generation: generation, state: .notSynced(error: error))
+        }
+    }
+
+    private func syncTransactions(generation: Int) async throws {
         let lastTrc20Timestamp = try storage.lastTransactionTimestamp(apiPath: Self.trc20Path) ?? 0
         let lastTxTimestamp = try storage.lastTransactionTimestamp(apiPath: Self.transactionsPath) ?? 0
 
         // Set before the first cursor is saved, because a failure later in the run leaves the cursors set
-        pendingInitial = pendingInitial || lastTxTimestamp == 0 || lastTrc20Timestamp == 0
-        let initial = pendingInitial
+        let initial = updatePendingInitial(isInitial: lastTxTimestamp == 0 || lastTrc20Timestamp == 0)
 
         // Fetch TRC20 transfers
         var totalFetched = 0
@@ -109,7 +185,7 @@ extension TransactionSyncer {
         } while cursor != nil && totalFetched < Self.maxTransactionCount
 
         try transactionManager.process(initial: initial)
-        pendingInitial = false
+        clearPendingInitial(generation: generation)
     }
 
     private func saveCursor(apiPath: String, timestamps: [Int]) throws {
@@ -121,8 +197,12 @@ extension TransactionSyncer {
     }
 
     func stop() {
-        tasks = Set()
-        set(state: .notSynced(error: Kit.SyncError.notStarted))
+        cancelSync(state: .notSynced(error: Kit.SyncError.notStarted))
+    }
+
+    /// Stops without publishing a state
+    func cancel() {
+        cancelSync(state: nil)
     }
 }
 
