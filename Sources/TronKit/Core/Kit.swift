@@ -131,15 +131,20 @@ public extension Kit {
         transactionManager.pendingTransaction()
     }
 
-    func estimateFee(contract: Contract) async throws -> [Fee] {
-        try await feeProvider.estimateFee(contract: contract)
+    /// With a `memo` the bandwidth covers its bytes and the fees include `.memo`, which is not part of `fee_limit`.
+    /// A non-nil empty `memo` throws.
+    func estimateFee(contract: Contract, memo: Data? = nil) async throws -> [Fee] {
+        try await feeProvider.estimateFee(contract: contract, memo: memo)
     }
 
     func estimateFee(createdTransaction: CreatedTransactionResponse) async throws -> [Fee] {
         guard let contract = try? ContractHelper.contractsFrom(jsonMap: createdTransaction.rawData.contract).first else {
             throw SendError.notSupportedContract
         }
-        return try await estimateFee(contract: contract)
+
+        // Read from the bytes that will be signed
+        let data = try Protocol_Transaction.raw(serializedBytes: createdTransaction.rawDataHex).data
+        return try await estimateFee(contract: contract, memo: data.isEmpty ? nil : data)
     }
 
     func decorate(contract: Contract) -> TransactionDecoration? {
@@ -207,8 +212,13 @@ public extension Kit {
         transactionManager.tagTokens()
     }
 
-    @discardableResult func send(contract: Contract, signer: Signer, feeLimit: Int? = 0) async throws -> CreatedTransactionResponse {
-        let newTransaction = try await transactionSender.sendTransaction(contract: contract, signer: signer, feeLimit: feeLimit)
+    /// When `memo` is given, no transaction is broadcast unless its `raw_data.data` is exactly these bytes.
+    /// The returned `txID` is the hash of the broadcast transaction. An empty `memo` throws `SendError.invalidParameter`.
+    ///
+    /// An error thrown during the broadcast (timeout, cancellation, lost reply) does not prove that the transaction was not sent:
+    /// do not resend without checking.
+    @discardableResult func send(contract: Contract, signer: Signer, feeLimit: Int? = 0, memo: Data? = nil) async throws -> CreatedTransactionResponse {
+        let newTransaction = try await transactionSender.sendTransaction(contract: contract, signer: signer, feeLimit: feeLimit, memo: memo)
         transactionManager.handle(newTransaction: newTransaction)
         return newTransaction
     }
@@ -371,5 +381,25 @@ public extension Kit {
         case notSupportedContract
         case abnormalSend
         case invalidParameter
+    }
+
+    /// Why a transaction created by the node was refused. It was not broadcast. All cases but `unexpectedData` apply only to a send with a memo
+    enum SendVerificationError: Error, Equatable {
+        /// The node's transaction carries `data` that was not requested
+        case unexpectedData
+        /// The bytes to sign do not carry exactly the requested memo
+        case memoMismatch
+        /// The contract type or type URL is not the requested contract's
+        case contractTypeMismatch
+        /// `fee_limit` is not the requested one (0 for a TRX transfer)
+        case feeLimitMismatch
+        /// `ref_block_num`, `auths`, `scripts`, the contract's `provider`, `ContractName` or `Permission_id`, or an unknown field is present
+        case unexpectedField
+        /// The reference block bytes/hash or the expiration are missing or mis-sized
+        case malformedReference
+        /// The expiration is more than 1 hour after the device's current time
+        case expirationTooFar
+        /// The transaction is not byte for byte the one the kit builds for the request
+        case notReproducible
     }
 }

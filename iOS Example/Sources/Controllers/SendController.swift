@@ -156,6 +156,7 @@ class SendController: UIViewController {
                     case let .bandwidth(points, price): feeString = "\((Decimal(points * price) / 1_000_000).description)TRX (\(points) Bandwidth)"
                     case let .energy(required, price): feeString = "\((Decimal(required * price) / 1_000_000).description)TRX (\(required) Energy)"
                     case let .accountActivation(amount): feeString = "\((Decimal(amount) / 1_000_000).description)TRX (Account Activation)"
+                    case let .memo(amount): feeString = "\((Decimal(amount) / 1_000_000).description)TRX (Memo)"
                     }
 
                     feeStrings.append(feeString)

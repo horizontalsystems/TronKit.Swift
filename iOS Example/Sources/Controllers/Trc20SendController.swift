@@ -165,6 +165,8 @@ class Trc20SendController: UIViewController {
                         self?.estimatedFeeLimit = required * price
 
                     case let .accountActivation(amount): feeString = "\((Decimal(amount) / 1_000_000).description)TRX (Account Activation)"
+
+                    case let .memo(amount): feeString = "\((Decimal(amount) / 1_000_000).description)TRX (Memo)"
                     }
 
                     feeStrings.append(feeString)

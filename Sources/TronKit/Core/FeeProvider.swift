@@ -13,13 +13,19 @@ class FeeProvider {
         self.chainParameterManager = chainParameterManager
     }
 
-    private func feesForAccountActivation() throws -> [Fee] {
+    private func feesForAccountActivation(memo: Data?) throws -> [Fee] {
         let transactionFee = chainParameterManager.transactionFee
 
-        return try Self.validated(fees: [
+        var fees: [Fee] = [
             .bandwidth(points: transactionFee > 0 ? chainParameterManager.сreateAccountFee / transactionFee : 0, price: transactionFee),
             .accountActivation(amount: chainParameterManager.сreateNewAccountFeeInSystemContract),
-        ])
+        ]
+
+        if memo != nil {
+            fees.append(.memo(amount: chainParameterManager.memoFee))
+        }
+
+        return try Self.validated(fees: fees)
     }
 
     /// Throws when the total of the fees does not fit `Int`, so that callers can sum them
@@ -33,6 +39,7 @@ class FeeProvider {
             case let .bandwidth(points, price): amount = try product(points, price)
             case let .energy(required, price): amount = try product(required, price)
             case let .accountActivation(value): amount = value
+            case let .memo(value): amount = value
             }
 
             let (sum, overflow) = total.addingReportingOverflow(amount)
@@ -63,19 +70,23 @@ class FeeProvider {
 }
 
 extension FeeProvider {
-    func estimateFee(contract: Contract) async throws -> [Fee] {
+    func estimateFee(contract: Contract, memo: Data? = nil) async throws -> [Fee] {
+        if let memo, memo.isEmpty {
+            throw FeeError.invalidValue
+        }
+
         var fees = [Fee]()
         var feeLimit: Int64 = 0
 
         switch contract {
         case let contract as TransferContract:
             if try await !isAccountActive(address: contract.toAddress) {
-                return try feesForAccountActivation()
+                return try feesForAccountActivation(memo: memo)
             }
 
         case let contract as TransferAssetContract:
             if try await !isAccountActive(address: contract.toAddress) {
-                return try feesForAccountActivation()
+                return try feesForAccountActivation(memo: memo)
             }
 
         case let contract as TriggerSmartContract:
@@ -119,6 +130,10 @@ extension FeeProvider {
         rawData.timestamp = currentTime
         rawData.feeLimit = feeLimit
 
+        if let memo {
+            rawData.data = memo
+        }
+
         var transaction = Protocol_Transaction()
         transaction.rawData = rawData
         transaction.signature = [Data(repeating: 0, count: 65)]
@@ -126,6 +141,10 @@ extension FeeProvider {
         let bandwidthPoints = try transaction.serializedData().count + 64
         let bandwidthPointPrice = chainParameterManager.transactionFee
         fees.append(.bandwidth(points: bandwidthPoints, price: bandwidthPointPrice))
+
+        if memo != nil {
+            fees.append(.memo(amount: chainParameterManager.memoFee))
+        }
 
         return try Self.validated(fees: fees)
     }
@@ -142,4 +161,7 @@ public enum Fee {
     case bandwidth(points: Int, price: Int)
     case energy(required: Int, price: Int)
     case accountActivation(amount: Int)
+
+    /// Sun charged by the network when the transaction carries `raw_data.data`. Not a resource cost, so not part of `fee_limit`
+    case memo(amount: Int)
 }

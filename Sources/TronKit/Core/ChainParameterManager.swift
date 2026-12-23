@@ -42,6 +42,10 @@ extension ChainParameterManager {
         parameter(key: "getEnergyFee", defaultValue: 420)
     }
 
+    var memoFee: Int {
+        parameter(key: "getMemoFee", defaultValue: 1_000_000)
+    }
+
     func sync() async throws {
         let parameters = try await nodeApiProvider.fetchChainParameters()
         for parameter in parameters {

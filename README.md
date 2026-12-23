@@ -63,6 +63,21 @@ TronKit.start()
 TronKit.stop()
 ```
 
+### Sending with a memo
+
+```swift
+let memo = Data("note".utf8)
+
+let fees = try await tronKit.estimateFee(contract: contract, memo: memo)
+let transaction = try await tronKit.send(contract: contract, signer: signer, feeLimit: feeLimit, memo: memo)
+```
+
+No transaction is broadcast unless its `raw_data.data` is exactly these bytes; `transaction.txID` is the hash of the broadcast transaction. An empty memo is an error, `nil` sends without a memo.
+
+An error thrown during the broadcast (timeout, cancellation, lost reply) does not prove that the transaction was not sent, so do not resend without checking.
+
+With a memo the estimate includes `.memo(amount:)`, the fee the network charges for it. It is not a resource cost, so do not count it in `feeLimit`.
+
 ## Installation
 
 ### Swift Package Manager
