@@ -217,13 +217,16 @@ public extension Kit {
     ///
     /// An error thrown during the broadcast (timeout, cancellation, lost reply) does not prove that the transaction was not sent:
     /// do not resend without checking.
-    @discardableResult func send(contract: Contract, signer: Signer, feeLimit: Int? = 0, memo: Data? = nil) async throws -> CreatedTransactionResponse {
+    ///
+    /// Only the hash of the transaction goes to `signer`. Nothing is broadcast when it throws (its error is thrown as it is)
+    /// or returns anything but a signature of that hash by its public key (`SignError`).
+    @discardableResult func send(contract: Contract, signer: any ISigner, feeLimit: Int? = 0, memo: Data? = nil) async throws -> CreatedTransactionResponse {
         let newTransaction = try await transactionSender.sendTransaction(contract: contract, signer: signer, feeLimit: feeLimit, memo: memo)
         transactionManager.handle(newTransaction: newTransaction)
         return newTransaction
     }
 
-    func send(createdTransaction: CreatedTransactionResponse, signer: Signer) async throws {
+    func send(createdTransaction: CreatedTransactionResponse, signer: any ISigner) async throws {
         try await transactionSender.broadcastTransaction(createdTransaction: createdTransaction, signer: signer)
         transactionManager.handle(newTransaction: createdTransaction)
     }
@@ -401,5 +404,15 @@ public extension Kit {
         case expirationTooFar
         /// The transaction is not byte for byte the one the kit builds for the request
         case notReproducible
+    }
+
+    /// Why the result of an `ISigner` was refused. Nothing was broadcast
+    enum SignError: Error, Equatable {
+        /// The signer's public key is not a point on secp256k1 in compressed or uncompressed form
+        case invalidPublicKey
+        /// The signature is not 65 bytes
+        case invalidSignatureLength
+        /// The signature has an unknown recovery id, or is not a signature of the hash by the signer's public key
+        case invalidSignature
     }
 }

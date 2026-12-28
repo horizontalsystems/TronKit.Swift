@@ -78,6 +78,25 @@ An error thrown during the broadcast (timeout, cancellation, lost reply) does no
 
 With a memo the estimate includes `.memo(amount:)`, the fee the network charges for it. It is not a resource cost, so do not count it in `feeLimit`.
 
+### Signing
+
+The kit never needs the private key. `Kit.send` takes any `ISigner`: the kit builds and hashes the transaction and hands over only the 32-byte hash.
+
+```swift
+struct MySigner: ISigner {
+    let publicKey: Data // compressed (33 bytes) or uncompressed (65 bytes)
+
+    func sign(digest: Data) async throws -> Data {
+        // read the key from where it is kept, sign, wipe it; return r (32) + s (32) + recovery id (0 or 1)
+    }
+}
+
+let address = try Signer.address(publicKey: signer.publicKey)
+let transaction = try await tronKit.send(contract: contract, signer: signer, feeLimit: feeLimit)
+```
+
+Nothing is broadcast when the signer throws (its error is thrown as it is) or returns anything but a 65-byte signature of that hash by its public key (`Kit.SignError`).
+
 ## Installation
 
 ### Swift Package Manager
