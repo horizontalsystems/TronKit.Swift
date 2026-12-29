@@ -14,7 +14,7 @@ class TransactionSender {
 }
 
 extension TransactionSender {
-    func sendTransaction(contract: Contract, signer: Signer, feeLimit: Int?, memo: Data?) async throws -> CreatedTransactionResponse {
+    func sendTransaction(contract: Contract, signer: any ISigner, feeLimit: Int?, memo: Data?) async throws -> CreatedTransactionResponse {
         if let memo, memo.isEmpty {
             throw Kit.SendError.invalidParameter
         }
@@ -75,7 +75,7 @@ extension TransactionSender {
             return try await send(memo: memo, createdTransaction: createdTransaction, nodeRaw: rawData, signer: signer)
         }
 
-        let signature = try signer.signature(hash: hash)
+        let signature = try await Self.signature(hash: hash, signer: signer)
 
         var transaction = Protocol_Transaction()
         transaction.rawData = rawData
@@ -87,7 +87,7 @@ extension TransactionSender {
     }
 
     /// Expects `nodeRaw` to be verified. The hash to sign is computed here, since the node's one does not cover the memo.
-    private func send(memo: Data, createdTransaction: CreatedTransactionResponse, nodeRaw: Protocol_Transaction.raw, signer: Signer) async throws -> CreatedTransactionResponse {
+    private func send(memo: Data, createdTransaction: CreatedTransactionResponse, nodeRaw: Protocol_Transaction.raw, signer: any ISigner) async throws -> CreatedTransactionResponse {
         var memoRaw = nodeRaw
         memoRaw.data = memo
 
@@ -95,7 +95,7 @@ extension TransactionSender {
         let signable = try Self.verifiedMemoRawData(bytes: bytes, nodeRaw: nodeRaw, memo: memo)
 
         let hash = Crypto.sha256(bytes)
-        let signature = try signer.signature(hash: hash)
+        let signature = try await Self.signature(hash: hash, signer: signer)
 
         var transaction = Protocol_Transaction()
         transaction.rawData = signable
@@ -115,10 +115,31 @@ extension TransactionSender {
         return result
     }
 
-    func broadcastTransaction(createdTransaction: CreatedTransactionResponse, signer: Signer) async throws {
+    func broadcastTransaction(createdTransaction: CreatedTransactionResponse, signer: any ISigner) async throws {
         let hash = try Self.verifiedHash(rawDataHex: createdTransaction.rawDataHex, txID: createdTransaction.txID)
-        let signature = try signer.signature(hash: hash)
+        let signature = try await Self.signature(hash: hash, signer: signer)
         return try await nodeApiProvider.broadcastTransaction(createdTransaction: createdTransaction, signature: signature)
+    }
+
+    /// The signer is not trusted to return what was asked for: a signature of another key or another hash is an error.
+    /// A signer's own error, a cancellation included, is thrown as it is.
+    static func signature(hash: Data, signer: any ISigner) async throws -> Data {
+        let publicKey = try PublicKey(data: signer.publicKey).compressed
+        let signature = try await Data(signer.sign(digest: hash))
+
+        // The signer may have returned after a cancellation without noticing it
+        try Task.checkCancellation()
+
+        guard signature.count == 65 else {
+            throw Kit.SignError.invalidSignatureLength
+        }
+
+        // secp256k1 aborts on a recovery id above 3
+        guard signature[64] <= 1, Crypto.ellipticPublicKey(signature: signature, of: hash, compressed: true) == publicKey else {
+            throw Kit.SignError.invalidSignature
+        }
+
+        return signature
     }
 
     /// The hash to sign: SHA-256 of the raw-data bytes, which must equal the given `txID`. The given `txID` itself is never signed.

@@ -4,28 +4,34 @@ import HdWalletKit
 import HsCryptoKit
 import HsToolKit
 
-public class Signer {
+/// Signs with a private key held in memory. Prefer an own `ISigner` that keeps the key out of the process memory between signatures.
+public final class Signer: ISigner, @unchecked Sendable {
     private static let curveOrder = Data([
         0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFE,
         0xBA, 0xAE, 0xDC, 0xE6, 0xAF, 0x48, 0xA0, 0x3B, 0xBF, 0xD2, 0x5E, 0x8C, 0xD0, 0x36, 0x41, 0x41,
     ])
 
+    /// Compressed, 33 bytes
+    public let publicKey: Data
     private let privateKey: Data
 
     init(privateKey: Data) {
         self.privateKey = privateKey
+        publicKey = Crypto.publicKey(privateKey: privateKey, compressed: true)
     }
 
-    func signature(hash: Data) throws -> Data {
-        try Crypto.ellipticSign(hash, privateKey: privateKey)
+    public func sign(digest: Data) async throws -> Data {
+        try Self.sign(hash: digest, privateKey: privateKey)
     }
 }
 
 public extension Signer {
+    @available(*, deprecated, message: "Pass your own ISigner to Kit.send, so that the kit's caller never holds the seed")
     static func instance(seed: Data) throws -> Signer {
         try Signer(privateKey: privateKey(seed: seed))
     }
 
+    @available(*, deprecated, message: "Pass your own ISigner to Kit.send, so that the kit's caller never holds the private key")
     static func instance(privateKey: Data) throws -> Signer {
         try validate(privateKey: privateKey)
         return Signer(privateKey: privateKey)
@@ -40,6 +46,11 @@ public extension Signer {
 
         let publicKey = Data(Crypto.publicKey(privateKey: privateKey, compressed: false).dropFirst())
         return try Address(raw: [0x41] + Data(Crypto.sha3(publicKey).suffix(20)))
+    }
+
+    /// The address of a compressed (33 bytes) or uncompressed (65 bytes) secp256k1 public key
+    static func address(publicKey: Data) throws -> Address {
+        try PublicKey(data: publicKey).address
     }
 
     static func privateKey(string: String) throws -> Data {
